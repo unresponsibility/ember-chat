@@ -498,7 +498,7 @@ function vSettings() {
     <label for="s_lockAfter">Lock when I leave the app</label><select id="s_lockAfter">${[[0, 'Immediately'], [60, 'After 1 minute'], [300, 'After 5 minutes'], [900, 'After 15 minutes']].map(([v, l]) => `<option value="${v}" ${+st.lockAfter === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <div class="row" style="margin-top:10px"><button class="btn sm" data-act="lockNow">Lock now</button><button class="btn sm" data-act="changeCode">Change passcode</button></div>
     <p class="hint">A forgotten passcode can't be recovered. The only way back in is to erase the app and restore a backup.</p>
-    <h2 style="margin-top:28px">Automatic backup</h2>
+    <h2 style="margin-top:28px">Backup and sync</h2>
     ${cloudSettings()}
     <h2 style="margin-top:28px">Your data</h2>
     <div class="box"><p style="margin:0 0 6px">${S.characters.length} characters · ${S.chats.length} chats · ${S.worldbooks.length} worldbooks</p>
@@ -745,80 +745,103 @@ async function gh(path, method = 'GET', body, token = C?.token) {
 const rp = p => '/repos/' + C.repo + p;
 const readBlob = async sha => unb64((await gh(rp('/git/blobs/' + sha))).content);
 
-// Everything worth backing up, as [name, json]. The OpenRouter key is left out.
+// Everything worth syncing, as [name, json]. Things that belong to one device are left out.
 function cloudItems() {
-  const { apiKey, ...settings } = S.settings, out = [['settings', JSON.stringify(settings)]];
+  const { apiKey, lockAfter, lastBackup, ...settings } = S.settings, out = [['settings', JSON.stringify(settings)]];
   for (const s of ['characters', 'chats', 'worldbooks']) for (const x of S[s]) out.push([s + '/' + x.id, JSON.stringify(x)]);
   return out;
 }
+let applying = false, cloudWork = false;
+function cloudSoon(ms) { clearTimeout(cloudT); cloudT = setTimeout(syncCloud, ms); }
 function markDirty() {
-  if (!C) return;
+  if (!C || applying) return;
   cloudDirty = true;
-  if (!cloudT) cloudT = setTimeout(syncCloud, Math.max(15000, 120000 - (now() - cloudLast)));
+  if (!cloudT) cloudSoon(Math.max(10000, 45000 - (now() - cloudLast)));
 }
 function cloudStatus() {
   if (!C) return '';
-  if (cloudBusy) return 'Backing up…';
-  if (C.err) return 'Not backing up. ' + C.err;
+  if (cloudWork) return 'Syncing…';
+  if (C.err) return 'Not syncing. ' + C.err;
   if (!C.lastOk) return 'Waiting for the first backup.';
-  return (cloudDirty ? 'New changes will be backed up shortly. ' : 'Everything is backed up. ') + 'Last backup: ' + new Date(C.lastOk).toLocaleString() + '.';
+  return (cloudDirty ? 'New changes will be backed up shortly. ' : 'Everything is backed up. ') + 'Last synced: ' + new Date(C.lastOk).toLocaleString() + '.';
 }
-const paintCloud = () => { const e = $('#cloudStatus'); if (e) { e.textContent = cloudStatus(); e.style.color = C?.err ? 'var(--danger)' : ''; } };
+const paintCloud = () => {
+  const e = $('#cloudStatus'); if (e) { e.textContent = cloudStatus(); e.style.color = C?.err ? 'var(--danger)' : ''; }
+  $('#cloudMerge')?.classList.toggle('hide', !C?.empty);
+};
+const working = on => { cloudWork = on; paintCloud(); };
+const later = () => Object.assign(new Error('Busy'), { later: true });
+const short = sha => sha.slice(0, 10);
 
 async function syncCloud() {
   clearTimeout(cloudT); cloudT = 0;
   if (!C || cloudBusy) return false;
-  cloudBusy = true; cloudDirty = false; cloudLast = now(); paintCloud();
-  const me = C;
+  const me = C; let retry = 0;
+  cloudBusy = true; cloudDirty = false; cloudLast = now();
   try {
-    if (readErrors) throw new Error("Some items on this phone couldn't be read, so the online copy was left alone.");
-    const head = (await gh(rp('/git/ref/heads/main'))).object.sha;
-    if (C.pending && head === C.pending.commit) { C.commit = head; C.files = C.pending.files; } // last save did finish
-    C.pending = null;
-    if (C.commit && head !== C.commit) throw Object.assign(new Error('The online copy was changed by another device. Tap Combine copies.'), { conflict: true });
-    const files = {}, items = cloudItems(); let changed = false;
-    if (items.length === 1 && Object.keys(C.files).length > 1) throw new Error('This phone has no characters or chats, so the online copy was left alone. Tap Combine copies to get them back.');
-    for (const [name, json] of items) {
-      const h = await digest(json), old = C.files[name];
-      if (old?.h === h) { files[name] = old; continue; }
-      changed = true;
-      let up = uploaded.get(name + h);
-      if (!up) {
-        const r = await gh(rp('/git/blobs'), 'POST', { content: b64(await sealFor(name, json)), encoding: 'base64' });
-        up = { n: hex(rnd(12)), s: r.sha, h }; uploaded.set(name + h, up);
-        if (uploaded.size > 40) await sleep(800); // stay under GitHub's limit on big first backups
+    if (readErrors) throw new Error("Some items on this device couldn't be read, so the online copy was left alone.");
+    for (let tries = 0; ; tries++) {
+      if (tries > 3) throw later();
+      const head = (await gh(rp('/git/ref/heads/main'))).object.sha;
+      if (C.pending && head === C.pending.commit) { const { commit, files, seen, day } = C.pending; Object.assign(C, { commit, files, seen, day, pending: null }); } // last save did finish
+      if (head !== C.commit) { // another device saved something: merge it in first
+        working(true);
+        const copy = await readCopy(head);
+        if (copy) {
+          // Only trust our last known state as the common starting point if the other device had seen it
+          const base = C.pending && copy.seen.includes(short(C.pending.commit)) ? C.pending.files : C.commit && copy.seen.includes(short(C.commit)) ? C.files : {};
+          await bringIn(copy, base);
+          C.files = copy.files; C.seen = copy.seen; C.day = copy.day;
+        } else { C.files = {}; C.seen = []; C.day = ''; }
+        C.commit = copy ? head : ''; C.pending = null; await saveCloud();
       }
-      files[name] = up;
-    }
-    if (changed || Object.keys(files).length !== Object.keys(C.files).length || !C.commit) {
-      const index = JSON.stringify({ app: REPO, v: 1, salt: C.salt, iter: C.iter, data: b64(await sealFor('index', JSON.stringify({ files, saved: now() }))) });
-      const tree = await gh(rp('/git/trees'), 'POST', { tree: [
-        { path: 'index.json', mode: '100644', type: 'blob', content: index },
-        { path: 'README.md', mode: '100644', type: 'blob', content: 'Encrypted backup made by Ember Chat. Do not edit or delete these files.\n' },
-        ...Object.values(files).map(f => ({ path: 'data/' + f.n, mode: '100644', type: 'blob', sha: f.s }))] });
-      const commit = await gh(rp('/git/commits'), 'POST', { message: 'Backup', tree: tree.sha, parents: [] });
-      const day = new Date().toDateString();
-      if (C.commit && C.day !== day) { // keep yesterday's copy before replacing it
-        const b = 'heads/daily-' + new Date(C.lastOk || now()).getDay();
-        try { await gh(rp('/git/refs/' + b), 'PATCH', { sha: C.commit, force: true }); }
-        catch (e) { if (e.status !== 422 && e.status !== 404) throw e; await gh(rp('/git/refs'), 'POST', { ref: 'refs/' + b, sha: C.commit }); }
+      const files = {}, items = cloudItems(), had = Object.keys(C.files).length; let changed = !C.commit;
+      if (had > 1 && !S.characters.length && !S.chats.length) throw Object.assign(new Error('There are no characters or chats on this device, so the online copy was left alone. Tap Bring them back to get them.'), { empty: true });
+      for (const [name, json] of items) {
+        const h = await digest(json), old = C.files[name];
+        if (old?.h === h) { files[name] = old; continue; }
+        changed = true; working(true);
+        let up = uploaded.get(name + h);
+        if (!up) {
+          const r = await gh(rp('/git/blobs'), 'POST', { content: b64(await sealFor(name, json)), encoding: 'base64' });
+          up = { n: hex(rnd(12)), s: r.sha, h }; uploaded.set(name + h, up);
+          if (uploaded.size > 40) await sleep(800); // stay under GitHub's limit on big first backups
+        }
+        files[name] = up;
       }
-      C.day = day; C.pending = { commit: commit.sha, files }; await saveCloud();
-      await gh(rp('/git/refs/heads/main'), 'PATCH', { sha: commit.sha, force: true });
-      C.commit = commit.sha; C.files = files; C.pending = null;
+      if (changed || Object.keys(files).length !== had) {
+        working(true);
+        const day = new Date().toDateString(), seen = C.commit ? [...(C.seen || []), short(C.commit)].slice(-2000) : [];
+        const index = JSON.stringify({ app: REPO, v: 1, salt: C.salt, iter: C.iter, data: b64(await sealFor('index', JSON.stringify({ files, seen, day, saved: now() }))) });
+        const tree = await gh(rp('/git/trees'), 'POST', { tree: [
+          { path: 'index.json', mode: '100644', type: 'blob', content: index },
+          { path: 'README.md', mode: '100644', type: 'blob', content: 'Encrypted backup made by Ember Chat. Do not edit or delete these files.\n' },
+          ...Object.values(files).map(f => ({ path: 'data/' + f.n, mode: '100644', type: 'blob', sha: f.s }))] });
+        const commit = await gh(rp('/git/commits'), 'POST', { message: 'Backup', tree: tree.sha, parents: [] });
+        if (C.commit && C.day && C.day !== day) { // keep the last copy from the previous day
+          const b = 'heads/daily-' + new Date(C.day).getDay();
+          try { await gh(rp('/git/refs/' + b), 'PATCH', { sha: C.commit, force: true }); }
+          catch (e) { if (e.status !== 422 && e.status !== 404) throw e; await gh(rp('/git/refs'), 'POST', { ref: 'refs/' + b, sha: C.commit }); }
+        }
+        if ((await gh(rp('/git/ref/heads/main'))).object.sha !== head) continue; // another device saved meanwhile: merge again
+        C.pending = { commit: commit.sha, files, seen, day }; await saveCloud();
+        await gh(rp('/git/refs/heads/main'), 'PATCH', { sha: commit.sha, force: true });
+        C.commit = commit.sha; C.files = files; C.seen = seen; C.day = day; C.pending = null;
+      }
+      break;
     }
-    uploaded.clear(); C.lastOk = now(); C.err = ''; C.conflict = false;
+    uploaded.clear(); C.lastOk = now(); C.err = ''; C.empty = false;
     return true;
   } catch (e) {
-    console.error(e); cloudDirty = true;
-    if (C) { C.conflict = !!e.conflict; if (!e.net || now() - (C.lastOk || 0) > 86400000) C.err = e.message; }
+    cloudDirty = true;
+    if (e.later) retry = 10000;
+    else { console.error(e); if (C) { C.empty = !!e.empty; if (!e.net || now() - (C.lastOk || 0) > 86400000) C.err = e.message; } }
     return false;
   } finally {
     cloudBusy = false;
     if (C === me && C) await saveCloud().catch(() => {});
-    if (C && cloudDirty && !C.conflict && !cloudT) cloudT = setTimeout(syncCloud, 120000);
-    if (C && V.view === 'settings' && $('#cloudMerge')) $('#cloudMerge').classList.toggle('hide', !C.conflict && !/Combine/.test(C.err || ''));
-    paintCloud();
+    if (C && cloudDirty && (retry || !cloudT)) cloudSoon(retry || 60000);
+    working(false);
   }
 }
 
@@ -829,66 +852,113 @@ async function readCopy(commit, words) {
   const idx = JSON.parse(decd(await readBlob(at.sha)));
   const key = words === undefined ? cloudKey : await wordsKey(words, unb64(idx.salt), idx.iter);
   let body; try { body = JSON.parse(await openFor('index', unb64(idx.data), key)); } catch { throw new Error("That recovery password doesn't match this backup. Check for typos."); }
-  return { files: body.files, saved: body.saved, salt: idx.salt, iter: idx.iter, key };
+  return { files: body.files, seen: body.seen || [], day: body.day || '', saved: body.saved, salt: idx.salt, iter: idx.iter, key };
 }
-// Adds whatever this phone is missing and takes the newer version of everything else
-async function mergeCopy(copy, progress = () => {}) {
-  const names = Object.keys(copy.files), local = new Map(cloudItems()); let got = 0, n = 0;
-  for (const name of names) {
-    progress(++n, names.length);
-    const f = copy.files[name]; if (local.has(name) && await digest(local.get(name)) === f.h) continue;
-    if (name === 'settings' && !copy.fresh) continue;
-    const json = await openFor(name, await readBlob(f.s), copy.key); if (await digest(json) !== f.h) throw new Error('A saved file is damaged.');
-    const x = JSON.parse(json);
-    if (name === 'settings') { S.settings = { ...S.settings, ...x, apiKey: S.settings.apiKey }; await saveSettings(); continue; }
-    const store = name.split('/')[0], i = S[store].findIndex(y => y.id === x.id);
-    if (i >= 0 && (S[store][i].updated || 0) >= (x.updated || 0)) continue;
-    i < 0 ? S[store].push(x) : S[store][i] = x; await dbPut(store, x); got++;
+const startsWith = (long, part) => part.length <= long.length && part.every((m, i) => JSON.stringify(m) === JSON.stringify(long[i]));
+
+/* Merges a saved copy into this device. base is the last state both sides shared, which tells
+   "deleted there" apart from "new here". With no shared state nothing is ever deleted. */
+async function bringIn(copy, base, { fresh, missingOnly, progress = () => {} } = {}) {
+  const local = new Map(), R = copy.files, take = new Set(), drop = new Set(), both = [], got = new Map(), forks = [];
+  for (const [n, j] of cloudItems()) local.set(n, { j, h: await digest(j) });
+  for (const n of new Set([...Object.keys(R), ...local.keys()])) {
+    const r = R[n]?.h, l = local.get(n)?.h, b = base[n]?.h;
+    if (r === l) continue;
+    if (n === 'settings') { if (fresh || (r && b && l === b && r !== b)) take.add(n); continue; }
+    if (!l) { if (!(b && r === b)) take.add(n); continue; }   // missing here: new there, or changed there after we deleted it
+    if (missingOnly) continue;
+    if (!r) { if (b && l === b) drop.add(n); continue; }      // deleted there and untouched here
+    if (r === b) continue;                                    // only changed here
+    if (b && l === b) take.add(n); else both.push(n);
   }
-  return got;
+  let i = 0;
+  const load = async n => { const json = await openFor(n, await readBlob(R[n].s), copy.key); if (await digest(json) !== R[n].h) throw new Error('A saved file is damaged.'); got.set(n, JSON.parse(json)); };
+  for (const n of [...take, ...both]) { progress(++i, take.size + both.length); await load(n); }
+  for (const n of both) {
+    const theirs = got.get(n), mine = JSON.parse(local.get(n).j);
+    if (n.startsWith('chats/')) {
+      if (startsWith(mine.messages, theirs.messages)) continue;
+      if (!startsWith(theirs.messages, mine.messages)) forks.push({ ...mine, id: uid(), title: (mine.title || 'Chat') + ' (other version)' });
+      take.add(n);
+    } else if ((theirs.updated || 0) > (mine.updated || 0)) take.add(n);
+  }
+  // A chat that survives needs its character too
+  const chats = [...S.chats.filter(c => !drop.has('chats/' + c.id)), ...[...take].filter(n => n.startsWith('chats/')).map(n => got.get(n))];
+  for (const c of chats) {
+    const n = 'characters/' + c.charId; drop.delete(n);
+    if (!local.has(n) && !take.has(n) && R[n]) { await load(n); take.add(n); }
+  }
+  if (drop.size && ![...S.characters.map(x => 'characters/' + x.id), ...S.chats.map(x => 'chats/' + x.id)].some(n => !drop.has(n)) && ![...take].some(n => /^ch/.test(n)))
+    throw new Error('The online copy is missing everything on this device, so nothing was changed here.');
+  if (!take.size && !drop.size) return 0;
+
+  // Nothing may have changed while downloading. From here to the end of the next block there are no waits.
+  const same = cloudItems(), touched = n => take.has(n) || drop.has(n), typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '');
+  if (busy || same.length !== local.size || same.some(([n, j]) => local.get(n)?.j !== j)
+    || (V.view === 'chat' && touched('chats/' + V.chatId) && $('.edit')) || (V.view === 'wb' && touched('worldbooks/' + V.wbId) && typing)) throw later();
+  const saves = [];
+  applying = true;
+  for (const f of forks) { S.chats.push(f); saves.push(dbPut('chats', f)); }
+  for (const n of take) {
+    const x = got.get(n), s = n.split('/')[0];
+    if (s === 'settings') { const { apiKey, lockAfter, lastBackup, ...rest } = x; Object.assign(S.settings, rest); saves.push(saveSettings()); continue; }
+    const old = S[s].find(y => y.id === x.id); // updated in place, so an open screen keeps working on the right object
+    if (old) { for (const k of Object.keys(old)) delete old[k]; Object.assign(old, x); } else S[s].push(x);
+    saves.push(dbPut(s, x));
+  }
+  for (const n of drop) { const [s, id] = n.split('/'); S[s] = S[s].filter(y => y.id !== id); saves.push(dbDel(s, id)); }
+  applying = false;
+  if (V.view === 'chat') {
+    if (drop.has('chats/' + V.chatId) || !charById(curChat()?.charId)) { go('chats'); toast('That chat was deleted on your other device'); }
+    else if (take.has('chats/' + V.chatId)) { refreshMsgs(); scrollEnd(true); }
+  } else if (['chats', 'chars', 'char', 'lore'].includes(V.view) || (V.view === 'wb' && touched('worldbooks/' + V.wbId)) || (V.view === 'settings' && take.has('settings') && !typing)) render();
+  await Promise.all(saves);
+  if (forks.length) toast('A chat was used on both devices at once, so both versions were kept', 6000);
+  return [...take].filter(n => n !== 'settings').length + drop.size;
 }
-async function combineCopies() {
-  if (cloudBusy) return toast('A backup is running. Try again in a moment.');
-  cloudBusy = true; paintCloud(); let ok = false;
+async function bringBack() {
+  if (cloudBusy) return toast('Ember is syncing. Try again in a moment.');
+  cloudBusy = true; working(true); let ok = false;
   try {
     const head = (await gh(rp('/git/ref/heads/main'))).object.sha, copy = await readCopy(head);
     if (!copy) throw new Error('No backup was found online.');
-    const n = await mergeCopy(copy); C.commit = head; C.files = copy.files; C.pending = null; C.err = ''; C.conflict = false; ok = true; toast(n + ' item(s) brought over');
-  } catch (e) { toast(e.message, 6000); } finally { cloudBusy = false; }
+    const n = await bringIn(copy, {}); Object.assign(C, { commit: head, files: copy.files, seen: copy.seen, day: copy.day, pending: null, err: '', empty: false }); ok = true; toast(n + ' item(s) brought back');
+  } catch (e) { toast(e.message, 6000); } finally { cloudBusy = false; working(false); }
   if (ok) { await syncCloud(); if (V.view === 'settings') render(); }
 }
 async function startCloud() {
   if (!C) return;
-  try { cloudKey = await importKey(unb64(C.key)); } catch { C.err = 'Disconnect, then connect again.'; return; }
-  cloudT = setTimeout(syncCloud, 3000);
+  try { cloudKey = await importKey(unb64(C.key)); } catch { C.err = 'Turn it off, then set it up again.'; return; }
+  syncCloud();
 }
+// While Ember is on screen, look for changes from other devices
+setInterval(() => { if (C && cloudKey && !document.hidden && !cloudBusy && now() - cloudLast > 45000) syncCloud(); }, 15000);
 async function connectCloud(words, isNew, copy) {
   const d = V.cloud, salt = isNew ? b64(rnd(16)) : copy.salt, iter = isNew ? ITER : copy.iter;
   const raw = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: unb64(salt), iterations: iter }, await crypto.subtle.importKey('raw', enc(words), 'PBKDF2', false, ['deriveBits']), 256);
-  C = { token: d.token, repo: d.repo, words, salt, iter, key: b64(raw), commit: isNew ? d.head : d.head, files: isNew ? {} : copy.files, lastOk: 0, err: '', day: '' };
-  if (isNew) C.commit = '';
+  C = { token: d.token, repo: d.repo, words, salt, iter, key: b64(raw), commit: isNew ? '' : d.head, files: isNew ? {} : copy.files, seen: isNew ? [] : copy.seen, day: isNew ? '' : copy.day, lastOk: 0, err: '' };
   cloudKey = await importKey(raw); uploaded.clear(); await saveCloud();
 }
 
 /* backup screens */
 function vCloud() {
   const d = V.cloud ||= { step: 'key' };
-  head('Automatic backup', { back: 1 });
+  head('Backup and sync', { back: 1 });
   const link = (u, t) => `<a class="btn" style="width:100%" href="${u}" target="_blank" rel="noopener">${t}</a>`;
   const err = `<p id="cErr" role="alert" style="color:var(--danger);font-weight:600;min-height:1.5em">${esc(d.err || '')}</p>`;
-  $('#mn').innerHTML = d.step === 'key' ? `<p>Ember scrambles your chats on this phone, then saves them to a private space on your GitHub account.</p>
+  $('#mn').innerHTML = d.step === 'key' ? `<p>Ember scrambles your chats on this device, then saves them to a private space on your GitHub account. Set it up on each device you want to keep in sync.</p>
     <h3>1. Make the private space</h3><p class="hint">Skip this if you already have a repository named ${REPO}. Otherwise choose <b>Private</b>, turn on <b>Add README</b>, then tap <b>Create repository</b>.</p>${link(REPO_URL, 'Create it on GitHub')}
     <h3>2. Make an access key</h3><p class="hint">Under Repository access choose <b>Only select repositories</b>, then pick <b>${REPO}</b>. Tap <b>Generate token</b> and copy it.</p>${link(TOKEN_URL, 'Create the key on GitHub')}
     <h3>3. Paste the key here</h3><input type="password" id="cToken" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_..." aria-label="GitHub access key">${err}
     <button class="btn pri" style="width:100%" data-act="cloudKey">Connect</button>`
-  : d.step === 'words' ? `<h2>Your recovery password</h2><p>Write these 8 words down in order, or save them in a password manager. You'll need them to get your chats back on a new phone. <b>Nobody can recover them for you.</b></p>
+  : d.step === 'words' ? `<h2>Your recovery password</h2><p>Write these 8 words down in order, or save them in a password manager. You'll need them to add another device or get your chats back. <b>Nobody can recover them for you.</b></p>
     <div class="box" style="font-size:20px;font-weight:700;line-height:1.9;display:grid;grid-template-columns:1fr 1fr">${d.words.split(' ').map((w, i) => `<span><small style="color:var(--mute);font-weight:500">${i + 1}.</small> ${w}</span>`).join('')}</div>
     <button class="btn sm" data-act="cloudCopy">Copy</button><button class="btn pri" style="width:100%;margin-top:16px" data-act="cloudSaved">I've saved them</button>`
   : d.step === 'check' ? `<h2>Quick check</h2><p>Type word <b>${d.ask[0] + 1}</b> and word <b>${d.ask[1] + 1}</b> from the list you saved.</p>
     <label for="cA">Word ${d.ask[0] + 1}</label><input type="text" id="cA" autocomplete="off" autocapitalize="off" spellcheck="false"><label for="cB">Word ${d.ask[1] + 1}</label><input type="text" id="cB" autocomplete="off" autocapitalize="off" spellcheck="false">${err}
     <button class="btn pri" style="width:100%" data-act="cloudStart">Turn on backup</button><button class="btn" style="width:100%;margin-top:8px" data-act="cloudWords">Show the words again</button>`
-  : `<h2>Backup found</h2><p>Enter your 8-word recovery password to bring your chats to this phone.</p><input type="text" id="cWords" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Recovery password">${err}
-    <button class="btn pri" style="width:100%" data-act="cloudRestore">Restore my chats</button>`;
+  : `<h2>Backup found</h2><p>Enter your 8-word recovery password to bring your chats to this device.</p><input type="text" id="cWords" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Recovery password">${err}
+    <button class="btn pri" style="width:100%" data-act="cloudRestore">Get my chats</button>`;
 }
 async function cloudAct(act, t) {
   const d = V.cloud, fail = m => { const e = $('#cErr'); if (e) e.textContent = m; t.disabled = false; }, say = m => { const e = $('#cErr'); if (e) e.textContent = m; };
@@ -924,37 +994,35 @@ async function cloudAct(act, t) {
       t.disabled = true; say('Checking…');
       C = { token: d.token, repo: d.repo };
       try {
-        const copy = await readCopy(d.head, words); copy.fresh = !S.characters.length && !S.chats.length;
-        C = null; // nothing is sent until everything has been brought over
-        C = { token: d.token, repo: d.repo, loading: true };
-        cloudBusy = true;
-        const n = await mergeCopy(copy, (i, all) => say(`Restoring ${i} of ${all}…`));
+        const copy = await readCopy(d.head, words); const fresh = !S.characters.length && !S.chats.length;
+        cloudBusy = true; // nothing is sent until everything has been brought over
+        const n = await bringIn(copy, {}, { fresh, progress: (i, all) => say(`Restoring ${i} of ${all}…`) });
         cloudBusy = false; await connectCloud(words, false, copy); C.lastOk = copy.saved; await saveCloud();
-        V.cloud = null; go('settings'); toast(n + ' item(s) restored. Backup is on.', 5000); await syncCloud(); if (V.view === 'settings') render();
-      } catch (e) { cloudBusy = false; clearTimeout(cloudT); cloudT = 0; C = null; fail(e.message); }
+        V.cloud = null; go('settings'); toast(n + ' item(s) brought over. Syncing is on.', 5000); await syncCloud(); if (V.view === 'settings') render();
+      } catch (e) { cloudBusy = false; clearTimeout(cloudT); cloudT = 0; C = null; fail(e.later ? 'Something changed while copying. Try again.' : e.message); }
       return;
     }
-    case 'cloudNow': if (cloudBusy) return; t.disabled = true; { const ok = await syncCloud(); t.disabled = false; return toast(ok ? 'Backed up' : C?.err || "Couldn't back up. Ember will try again.", 5000); }
+    case 'cloudNow': if (cloudBusy) return; t.disabled = true; { const ok = await syncCloud(); t.disabled = false; return toast(ok ? 'Synced' : C?.err || "Couldn't sync just now. Ember will try again.", 5000); }
     case 'cloudShow': { const raw = await askCurrent('Show recovery password', { cancel: true, btn: 'Show' }); showLock(false); if (raw) { const b = $('#cloudWords'); b.textContent = C.words; b.classList.remove('hide'); } return; }
-    case 'cloudMerge': return combineCopies();
+    case 'cloudMerge': return bringBack();
     case 'cloudOlder': {
       const box = $('#cloudOld'); box.textContent = 'Loading…';
       try {
         const refs = await gh(rp('/git/matching-refs/heads/daily-')), list = [];
         for (const r of refs) list.push({ sha: r.object.sha, at: (await gh(rp('/git/commits/' + r.object.sha))).author.date });
         list.sort((a, b) => b.at.localeCompare(a.at));
-        box.innerHTML = list.length ? '<p class="hint">This brings back anything missing from this phone. Newer versions of chats stay as they are.</p><div class="list">' + list.map(x => `<button class="item" data-act="cloudUseOld" data-id="${esc(x.sha)}"><span class="t"><b>${esc(new Date(x.at).toLocaleString())}</b></span></button>`).join('') + '</div>' : '<p class="hint">No older copies yet. Ember keeps one for each day you use it, for up to a week.</p>';
+        box.innerHTML = list.length ? '<p class="hint">This brings back anything missing from this device. Newer versions of chats stay as they are.</p><div class="list">' + list.map(x => `<button class="item" data-act="cloudUseOld" data-id="${esc(x.sha)}"><span class="t"><b>${esc(new Date(x.at).toLocaleString())}</b></span></button>`).join('') + '</div>' : '<p class="hint">No older copies yet. Ember keeps one for each day you use it, for up to a week.</p>';
       } catch (e) { box.textContent = e.message; }
       return;
     }
-    case 'cloudUseOld': { $('#cloudOld').textContent = 'Restoring…'; try { const n = await mergeCopy({ ...await readCopy(t.dataset.id) , key: cloudKey }); toast(n ? n + ' item(s) brought back' : 'Nothing was missing'); } catch (e) { toast(e.message, 5000); } return render(); }
-    case 'cloudOff': if (!confirm('Turn off automatic backup on this phone? The copy already online stays there, and you still need your recovery password to open it.')) return; clearTimeout(cloudT); cloudT = 0; C = null; cloudKey = null; await saveCloud(); return render();
+    case 'cloudUseOld': { $('#cloudOld').textContent = 'Restoring…'; try { const n = await bringIn(await readCopy(t.dataset.id), {}, { missingOnly: true }); toast(n ? n + ' item(s) brought back' : 'Nothing was missing'); } catch (e) { toast(e.later ? 'Something changed while copying. Try again.' : e.message, 5000); } return render(); }
+    case 'cloudOff': if (!confirm('Turn off backup and sync on this device? The copy already online stays there, and you still need your recovery password to open it.')) return; clearTimeout(cloudT); cloudT = 0; C = null; cloudKey = null; await saveCloud(); return render();
   }
 }
 const cloudSettings = () => C ? `<div class="box"><p id="cloudStatus" role="status" style="margin:0 0 10px"></p>
-    <div class="row"><button class="btn pri sm" data-act="cloudNow">Back up now</button><button class="btn sm ${C.conflict || /Combine/.test(C.err || '') ? '' : 'hide'}" id="cloudMerge" data-act="cloudMerge">Combine copies</button><button class="btn sm" data-act="cloudShow">Show recovery password</button><button class="btn sm" data-act="cloudOlder">Older copies</button><button class="btn sm dng" data-act="cloudOff">Turn off</button></div>
+    <div class="row"><button class="btn pri sm" data-act="cloudNow">Sync now</button><button class="btn sm ${C.empty ? '' : 'hide'}" id="cloudMerge" data-act="cloudMerge">Bring them back</button><button class="btn sm" data-act="cloudShow">Show recovery password</button><button class="btn sm" data-act="cloudOlder">Older copies</button><button class="btn sm dng" data-act="cloudOff">Turn off</button></div>
     <p id="cloudWords" class="hide" style="font-weight:700;font-size:18px;margin:12px 0 0"></p><div id="cloudOld" style="margin-top:8px"></div></div>`
-  : `<div class="box"><p style="margin:0 0 10px">Off. If you lose this phone or delete Ember, your chats are gone unless you saved a backup file.</p><button class="btn pri" data-act="cloudSetup">Set up automatic backup</button></div>`;
+  : `<div class="box"><p style="margin:0 0 10px">Off. Turn this on to keep an encrypted copy online and share your chats between your phone and computer.</p><button class="btn pri" data-act="cloudSetup">Set up backup and sync</button></div>`;
 
 /* ---------- passcode ---------- */
 const LOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="3"/><path d="M8 11V7a4 4 0 0 1 8 0v4M12 15v2"/></svg>';
@@ -1028,8 +1096,8 @@ async function changeCode() {
 }
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (C && cloudDirty && now() - cloudLast > 10000) syncCloud(); hiddenAt = now(); document.body.classList.add('cover'); return; }
-  if (C && cloudDirty && !cloudBusy && !C.conflict) { clearTimeout(cloudT); cloudT = setTimeout(syncCloud, 3000); }
+  if (document.hidden) { if (C && cloudDirty) syncCloud(); hiddenAt = now(); document.body.classList.add('cover'); return; }
+  if (C && cloudKey && !cloudBusy) cloudSoon(300);
   if (dataKey && !relocking() && hiddenAt && now() - hiddenAt >= S.settings.lockAfter * 1000) lock();
   document.body.classList.remove('cover');
 });
