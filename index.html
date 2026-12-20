@@ -1,0 +1,781 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Ember Chat</title>
+<meta name="description" content="Character chat app for your phone. Bring your own OpenRouter key; everything is stored on your device.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Ember">
+<meta name="theme-color" content="#16110f">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{color-scheme:dark;--bg:#16110f;--card:#221a18;--card2:#2c2220;--line:#3a2d2a;--ink:#f4ebe6;--mute:#b5a39c;--acc:#ff7a4d;--acc2:#ffb08f;--me:#5a2e20;--danger:#ff5a5a;
+--st:env(safe-area-inset-top);--sb:env(safe-area-inset-bottom);--sl:env(safe-area-inset-left);--sr:env(safe-area-inset-right)}
+@media (prefers-color-scheme:light){:root{color-scheme:light;--bg:#fbf5f1;--card:#fff;--card2:#f3e8e2;--line:#e6d6ce;--ink:#211714;--mute:#7a6760;--acc:#e8572a;--acc2:#b8401c;--me:#ffd9c8;--danger:#c62828}}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-text-size-adjust:100%}
+#app{display:grid;grid-template-rows:auto 1fr auto;height:100dvh;padding-left:var(--sl);padding-right:var(--sr)}
+header{display:flex;align-items:center;gap:8px;padding:calc(var(--st) + 8px) 12px 8px;background:var(--bg);border-bottom:1px solid var(--line);min-height:52px}
+header h1{flex:1;margin:0;font-size:18px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:10px}
+header h1 .av{width:32px;height:32px;font-size:14px}
+main{overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 14px 24px}
+main.chat{padding:0;display:flex;flex-direction:column;overflow:hidden}
+nav{display:flex;border-top:1px solid var(--line);background:var(--bg);padding-bottom:var(--sb)}
+nav button{flex:1;background:none;border:0;color:var(--mute);font-family:inherit;font-weight:600;font-size:12px;line-height:1.2;padding:8px 0 6px;display:flex;flex-direction:column;align-items:center;gap:3px;min-height:52px}
+nav button svg{width:24px;height:24px}
+nav button.on{color:var(--acc)}
+button,.btn{font:inherit;color:inherit;cursor:pointer}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-weight:600;font-size:15px;text-decoration:none}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.dng{color:var(--danger)}
+.btn.sm{min-height:36px;padding:0 12px;font-size:14px;border-radius:10px}
+.ib{background:none;border:0;width:44px;height:44px;display:grid;place-items:center;border-radius:12px;color:var(--ink);flex:none}
+.ib svg{width:24px;height:24px}
+.ib:active,.btn:active{opacity:.7}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.list{display:grid;gap:8px}
+.item{display:flex;gap:12px;align-items:center;padding:12px;background:var(--card);border-radius:14px;border:1px solid var(--line);text-align:left;width:100%;color:var(--ink)}
+.item .t{flex:1;overflow:hidden}
+.item b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item small{display:block;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
+.av{width:48px;height:48px;border-radius:50%;flex:none;object-fit:cover;display:grid;place-items:center;font-weight:700;color:#fff;font-size:20px;background:var(--card2)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.cc{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;text-align:left;padding:0;color:var(--ink)}
+.cc .pic{aspect-ratio:3/4;width:100%;object-fit:cover;display:grid;place-items:center;font-size:48px;font-weight:800;color:#fff}
+.cc div{padding:8px 10px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+h2{font-size:22px;margin:4px 0 12px}
+h3{font-size:15px;margin:22px 0 8px;color:var(--mute);font-weight:600}
+label{display:block;margin:14px 0 4px;font-weight:600;font-size:14px;color:var(--mute)}
+input[type=text],input[type=password],input[type=number],textarea,select{width:100%;font-family:inherit;font-size:16px;line-height:1.4;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px 12px}
+textarea{min-height:90px;resize:vertical}
+input:focus,textarea:focus,select:focus{outline:2px solid var(--acc);outline-offset:0}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--acc)}
+.chk{display:flex;align-items:center;gap:10px;margin:10px 0;color:var(--ink);font-weight:500}
+.chk input{width:22px;height:22px;accent-color:var(--acc)}
+.hint{color:var(--mute);font-size:14px;margin:6px 0}
+.empty{text-align:center;color:var(--mute);padding:48px 16px}
+.empty svg{width:64px;height:64px;color:var(--acc);opacity:.8}
+.box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0}
+/* chat */
+#msgs{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 12px 8px;display:flex;flex-direction:column;gap:10px}
+.m{display:flex;gap:8px;align-items:flex-end;max-width:100%}
+.m .av{width:30px;height:30px;font-size:13px;margin-bottom:2px}
+.m.user{flex-direction:row-reverse}
+.bub{background:var(--card);border:1px solid var(--line);border-radius:18px 18px 18px 6px;padding:9px 13px;max-width:min(85%,640px);overflow-wrap:anywhere}
+.m.user .bub{background:var(--me);border-color:transparent;border-radius:18px 18px 6px 18px}
+.bub i{color:var(--mute)}
+.bub q{color:var(--acc2);quotes:none}
+.bub p{margin:0 0 .6em}.bub p:last-child{margin:0}
+.bub.typing::after{content:"▍";animation:bl 1s steps(2) infinite;color:var(--acc)}
+@keyframes bl{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.bub.typing::after{animation:none}}
+.acts{display:none;gap:4px;flex-wrap:wrap;margin-top:8px;padding-top:6px;border-top:1px solid var(--line);align-items:center}
+.m.open .acts{display:flex}
+.acts button{background:var(--card2);border:0;border-radius:8px;padding:6px 10px;font-size:13px;font-weight:600;min-height:32px}
+.sw{display:flex;align-items:center;gap:2px;color:var(--mute);font-size:13px}
+.edit textarea{min-height:120px;margin-bottom:6px}
+#comp{display:flex;gap:8px;align-items:flex-end;padding:8px 10px;border-top:1px solid var(--line);background:var(--bg);padding-bottom:calc(8px + var(--sb))}
+#comp textarea{min-height:44px;max-height:40vh;resize:none;border-radius:22px;padding:11px 16px}
+#send{width:44px;height:44px;border-radius:50%;background:var(--acc);border:0;color:#fff;display:grid;place-items:center;flex:none}
+#send svg{width:22px;height:22px}
+#toast{position:fixed;left:50%;bottom:calc(90px + var(--sb));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:600;font-size:14px;max-width:90vw;z-index:9;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.on{opacity:1}
+.entry{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0}
+.entry summary{font-weight:700;cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center}
+.entry summary span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--card2);color:var(--mute);font-weight:600}
+.hide{display:none!important}
+/* passcode lock */
+#lock{position:fixed;inset:0;z-index:20;background:var(--bg);display:grid;place-items:center;overflow:auto;padding:calc(var(--st) + 24px) 24px calc(var(--sb) + 24px);text-align:center}
+#lock form{width:100%;max-width:320px;display:grid;gap:12px}
+#lock svg{width:56px;height:56px;color:var(--acc);margin:auto}
+#lock h2,#lock p{margin:0}
+#lock input{text-align:center;font-size:24px;letter-spacing:.25em}
+#lock .err{color:var(--danger);font-weight:600;min-height:1.5em}
+body.locked #app,body.cover #app{visibility:hidden}
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="hd"></header>
+  <main id="mn"></main>
+  <nav id="nv">
+    <button data-tab="chats"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Chats</button>
+    <button data-tab="chars"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7" r="4"/><path d="M3 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 3.1a4 4 0 0 1 0 7.8M21 21v-2a4 4 0 0 0-3-3.9"/></svg>Characters</button>
+    <button data-tab="lore"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>Lore</button>
+    <button data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
+  </nav>
+</div>
+<input type="file" id="fileIn" class="hide" multiple accept=".png,.json,.jsonl,image/png,application/json">
+<input type="file" id="imgIn" class="hide" accept="image/*">
+<div id="lock"></div>
+<div id="toast" role="status"></div>
+<script>
+{
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const now = () => Date.now();
+let toastT;
+const toast = (msg, ms = 2600) => { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms); };
+const ICON = {
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>',
+  dl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+  spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2c1 4 3 6 7 7-4 1-6 3-7 7-1-4-3-6-7-7 4-1 6-3 7-7zM19 15c.5 2 1.5 3 3 3.5-1.5.5-2.5 1.5-3 3.5-.5-2-1.5-3-3-3.5 1.5-.5 2.5-1.5 3-3.5z"/></svg>'
+};
+const hue = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+const avatar = (c, cls = 'av') => c?.avatar
+  ? `<img class="${cls}" src="${esc(c.avatar)}" alt="">`
+  : `<div class="${cls}" style="background:hsl(${hue(c?.name || '?')} 45% 42%)">${esc((c?.name || '?').trim()[0]?.toUpperCase() || '?')}</div>`;
+const ago = t => { const s = (now() - t) / 1000; if (s < 60) return 'now'; if (s < 3600) return Math.floor(s / 60) + 'm'; if (s < 86400) return Math.floor(s / 3600) + 'h'; if (s < 604800) return Math.floor(s / 86400) + 'd'; return new Date(t).toLocaleDateString(); };
+const text = m => m.alts[m.sel] ?? '';
+
+/* ---------- storage (IndexedDB) ---------- */
+const STORES = ['characters', 'chats', 'worldbooks', 'kv'];
+let dbp;
+const db = () => dbp ??= new Promise((res, rej) => {
+  const r = indexedDB.open('ember-chat', 1);
+  r.onupgradeneeded = () => { for (const s of STORES) r.result.createObjectStore(s, { keyPath: s === 'kv' ? 'k' : 'id' }); };
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+});
+const tx = async (store, mode, fn) => { const d = await db(); return new Promise((res, rej) => { const t = d.transaction(store, mode); const r = fn(t.objectStore(store)); t.oncomplete = () => res(r?.result); t.onerror = () => rej(t.error); }); };
+
+/* Everything saved is encrypted with a random data key. That key is itself stored
+   encrypted with a key made from the passcode, so changing the passcode only re-wraps it. */
+const ITER = 600000;
+let dataKey = null, queue = Promise.resolve();
+const rnd = n => crypto.getRandomValues(new Uint8Array(n));
+const importKey = raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+async function codeKey(code, salt, iter) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(code), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function wrapKey(raw, code) {
+  const salt = rnd(16), iv = rnd(12);
+  return { k: 'lock', salt, iv, iter: ITER, key: await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await codeKey(code, salt, ITER), raw) };
+}
+// Returns the raw data key, or null if the passcode is wrong
+async function unwrapKey(rec, code) {
+  const k = await codeKey(code, rec.salt, rec.iter);
+  try { return await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rec.iv }, k, rec.key); } catch { return null; }
+}
+const getLock = () => tx('kv', 'readonly', st => st.get('lock'));
+
+// Writes run one at a time so an older save can never land after a newer one
+const enqueue = fn => { const p = queue.then(fn); queue = p.catch(e => toast('Could not save: ' + e.message, 6000)); return p; };
+const dbPut = (s, v) => {
+  const json = JSON.stringify(v), idKey = s === 'kv' ? 'k' : 'id', id = v[idKey];
+  return enqueue(async () => {
+    const iv = rnd(12), ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, dataKey, new TextEncoder().encode(json));
+    await tx(s, 'readwrite', st => st.put({ [idKey]: id, iv, ct }));
+  });
+};
+const dbDel = (s, id) => enqueue(() => tx(s, 'readwrite', st => st.delete(id)));
+async function dbAll(s) {
+  const out = []; let bad = 0;
+  for (const r of await tx(s, 'readonly', st => st.getAll())) {
+    if (s === 'kv' && r.k === 'lock') continue;
+    if (!r.ct) { out.push(r); await dbPut(s, r); continue; } // saved before passcodes existed: encrypt it now
+    try { out.push(JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: r.iv }, dataKey, r.ct)))); } catch { bad++; }
+  }
+  if (bad) toast(bad + ' saved item(s) could not be read', 6000);
+  return out;
+}
+
+const DEF_MAIN = "Write {{char}}'s next reply in a fictional roleplay chat with {{user}}. Stay in character, be vivid and creative, and drive the story forward. Never speak or act for {{user}}.";
+const DEF_SETTINGS = { apiKey: '', model: 'deepseek/deepseek-chat-v3-0324', temperature: 0.9, maxTokens: 500, context: 16000, userName: 'You', persona: '', mainPrompt: DEF_MAIN, scanDepth: 4, globalWb: [], lastBackup: 0, lockAfter: 0, repeat: 3, thinking: false };
+const S = { drafts: {}, characters: [], chats: [], worldbooks: [], settings: { ...DEF_SETTINGS } };
+const saveSettings = () => dbPut('kv', { k: 'settings', v: S.settings });
+const saveChar = c => { c.updated = now(); const i = S.characters.findIndex(x => x.id === c.id); i < 0 ? S.characters.push(c) : S.characters[i] = c; return dbPut('characters', c); };
+const saveChat = c => { c.updated = now(); const i = S.chats.findIndex(x => x.id === c.id); i < 0 ? S.chats.push(c) : S.chats[i] = c; return dbPut('chats', c); };
+const saveWb = w => { w.updated = now(); const i = S.worldbooks.findIndex(x => x.id === w.id); i < 0 ? S.worldbooks.push(w) : S.worldbooks[i] = w; return dbPut('worldbooks', w); };
+let draftT;
+const saveDraft = (id, v) => { if (v) S.drafts[id] = v; else delete S.drafts[id]; clearTimeout(draftT); draftT = setTimeout(() => dbPut('kv', { k: 'drafts', v: S.drafts }), 400); };
+const charById = id => S.characters.find(c => c.id === id);
+
+async function load() {
+  try {
+    const [c, ch, w, kv] = await Promise.all(STORES.map(dbAll));
+    S.characters = c; S.chats = ch; S.worldbooks = w;
+    const st = kv.find(x => x.k === 'settings'); if (st) S.settings = { ...DEF_SETTINGS, ...st.v };
+    S.drafts = kv.find(x => x.k === 'drafts')?.v || {};
+    try { for (const k of Object.keys(localStorage)) if (k.startsWith('draft-')) { saveDraft(k.slice(6), localStorage.getItem(k)); localStorage.removeItem(k); } } catch {}
+  } catch (e) { toast('Storage unavailable: ' + e.message, 6000); }
+  try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch {}
+}
+
+/* ---------- prompt building ---------- */
+const macro = (t, char, user) => String(t || '').replace(/\{\{char\}\}|<BOT>/gi, char).replace(/\{\{user\}\}|<USER>/gi, user);
+function activeLore(char, history) {
+  const ids = new Set([...(char.worldbookIds || []), ...(S.settings.globalWb || [])]);
+  const scan = history.slice(-(S.settings.scanDepth || 4)).map(text).join('\n').toLowerCase();
+  const out = [];
+  for (const wb of S.worldbooks) {
+    if (!ids.has(wb.id)) continue;
+    for (const e of wb.entries) {
+      if (!e.enabled || !e.content.trim()) continue;
+      if (e.constant || e.keys.some(k => k && scan.includes(k.toLowerCase()))) out.push(e.content.trim());
+    }
+  }
+  return out;
+}
+function buildPrompt(history, char) {
+  const st = S.settings, u = st.userName || 'You', sub = t => macro(t, char.name, u);
+  const lore = activeLore(char, history);
+  const parts = [
+    st.mainPrompt || DEF_MAIN,
+    char.system_prompt,
+    char.description && `[${char.name}]\n${char.description}`,
+    char.personality && `[${char.name}'s personality]\n${char.personality}`,
+    char.scenario && `[Scenario]\n${char.scenario}`,
+    st.persona && `[About ${u}]\n${st.persona}`,
+    lore.length && `[Background information]\n${lore.join('\n\n')}`,
+    char.mes_example && `[Example dialogue]\n${char.mes_example.replace(/<START>/gi, '').trim()}`
+  ].filter(Boolean).map(sub);
+  const sys = parts.join('\n\n');
+  let budget = (st.context || 16000) * 3.5 - sys.length - (st.maxTokens || 500) * 3.5;
+  const hist = [];
+  for (let i = history.length - 1; i >= 0; i--) {
+    const m = history[i], t = sub(text(m));
+    if (budget - t.length < 0 && hist.length) break;
+    budget -= t.length; hist.unshift({ role: m.role, content: t });
+  }
+  const msgs = [{ role: 'system', content: sys }, ...hist];
+  if (char.post_history) msgs.push({ role: 'system', content: sub(char.post_history) });
+  return msgs;
+}
+
+/* ---------- OpenRouter ---------- */
+async function streamChat(messages, onDelta, signal) {
+  const st = S.settings;
+  if (!st.apiKey) throw new Error('Add your OpenRouter key in Settings first.');
+  const body = { model: st.model, messages, stream: true, temperature: +st.temperature, max_tokens: +st.maxTokens };
+  // repetition_penalty also looks at earlier messages; frequency_penalty covers hosts that lack it
+  if (st.repeat > 0) { body.repetition_penalty = +(1 + st.repeat * 0.02).toFixed(2); body.frequency_penalty = +(st.repeat * 0.05).toFixed(2); }
+  if (!st.thinking) body.reasoning = { enabled: false };
+  const post = () => fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST', signal,
+    headers: { Authorization: 'Bearer ' + st.apiKey, 'Content-Type': 'application/json', 'HTTP-Referer': location.origin, 'X-Title': 'Ember Chat' },
+    body: JSON.stringify(body)
+  });
+  const errText = async r => { try { return (await r.json()).error?.message || 'Error ' + r.status; } catch { return 'Error ' + r.status; } };
+  let res = await post();
+  if (!res.ok) {
+    const m = await errText(res);
+    if (!(body.reasoning && res.status === 400 && /reasoning|thinking/i.test(m))) throw new Error(m);
+    delete body.reasoning; // this model can't turn thinking off
+    res = await post(); if (!res.ok) throw new Error(await errText(res));
+  }
+  let got = false;
+  const rd = res.body.getReader(), dec = new TextDecoder(); let buf = '';
+  for (;;) {
+    const { done, value } = await rd.read(); if (done) return;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (!line.startsWith('data:')) continue;
+      const d = line.slice(5).trim(); if (d === '[DONE]') return;
+      let j; try { j = JSON.parse(d); } catch { continue; }
+      if (j.error) throw new Error(j.error.message || 'Model error');
+      const c = j.choices?.[0], t = c?.delta?.content; if (t) { got = true; onDelta(t); }
+      if (c?.finish_reason === 'length' && !got) throw new Error('The model used up its whole reply length thinking. Raise Max reply length in Settings.');
+    }
+  }
+}
+
+/* ---------- formatting ---------- */
+function fmt(t) {
+  let h = esc(t);
+  h = h.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\*([^*\n]+?)\*/g, '<i>$1</i>')
+       .replace(/&quot;([^\n]*?)&quot;/g, '<q>&quot;$1&quot;</q>').replace(/“([^”\n]*)”/g, '<q>“$1”</q>');
+  return h.split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
+}
+
+/* ---------- router ---------- */
+let V = { tab: 'chats', view: 'chats' };
+const go = (view, extra = {}) => { V = { ...V, view, ...extra }; render(); };
+const tabs = { chats: 'chats', chars: 'chars', lore: 'lore', settings: 'settings' };
+function head(title, { back, right = '' } = {}) {
+  $('#hd').innerHTML = `${back ? `<button class="ib" data-act="back" aria-label="Back">${ICON.back}</button>` : ''}<h1>${title}</h1>${right}`;
+}
+function render() {
+  const mn = $('#mn'); mn.className = ''; mn.onscroll = null;
+  $('#nv').classList.toggle('hide', !tabs[V.view]);
+  document.querySelectorAll('#nv button').forEach(b => b.classList.toggle('on', b.dataset.tab === V.tab));
+  ({ chats: vChats, chars: vChars, char: vChar, charEdit: vCharEdit, chat: vChat, lore: vLore, wb: vWb, settings: vSettings })[V.view]();
+}
+const backTo = { char: 'chars', charEdit: () => V.charId && charById(V.charId) ? 'char' : 'chars', chat: () => V.from || 'chats', wb: 'lore' };
+
+/* ---------- views ---------- */
+function vChats() {
+  head('Chats', { right: `<button class="ib" data-act="tab" data-tab="chars" aria-label="New chat">${ICON.plus}</button>` });
+  const list = [...S.chats].filter(c => charById(c.charId)).sort((a, b) => b.updated - a.updated);
+  $('#mn').innerHTML = list.length ? `<div class="list">${list.map(c => {
+    const ch = charById(c.charId), last = c.messages.at(-1);
+    return `<button class="item" data-act="openChat" data-id="${c.id}">${avatar(ch)}<span class="t"><b>${esc(ch.name)}</b><small>${esc(last ? text(last).slice(0, 90) : 'New chat')}</small></span><small>${ago(c.updated)}</small></button>`;
+  }).join('')}</div>` : `<div class="empty">${ICON.spark}<h2>No chats yet</h2><p>Pick a character to start talking, or import one you exported from your computer.</p><div class="row" style="justify-content:center"><button class="btn pri" data-act="tab" data-tab="chars">Choose a character</button></div>${S.settings.apiKey ? '' : '<p class="hint">First, add your OpenRouter key in Settings.</p><button class="btn" data-act="tab" data-tab="settings">Open Settings</button>'}</div>`;
+}
+function vChars() {
+  head('Characters', { right: `<button class="ib" data-act="import" aria-label="Import">${ICON.dl}</button><button class="ib" data-act="newChar" aria-label="New character">${ICON.plus}</button>` });
+  const list = [...S.characters].sort((a, b) => a.name.localeCompare(b.name));
+  $('#mn').innerHTML = list.length ? `<div class="grid">${list.map(c => `<button class="cc" data-act="openChar" data-id="${c.id}">${c.avatar ? `<img class="pic" src="${esc(c.avatar)}" alt="">` : `<div class="pic" style="background:hsl(${hue(c.name)} 45% 38%)">${esc(c.name.trim()[0]?.toUpperCase() || '?')}</div>`}<div>${esc(c.name)}</div></button>`).join('')}</div>`
+    : `<div class="empty">${ICON.spark}<h2>No characters</h2><p>Create one, or import character cards (PNG or JSON), worldbooks, chats or a backup file.</p><div class="row" style="justify-content:center"><button class="btn pri" data-act="newChar">New character</button><button class="btn" data-act="import">Import file</button></div></div>`;
+}
+function vChar() {
+  const c = charById(V.charId); if (!c) return go('chars');
+  head(esc(c.name), { back: 1, right: `<button class="ib" data-act="editChar" data-id="${c.id}" aria-label="Edit">${ICON.edit}</button>` });
+  const chats = S.chats.filter(x => x.charId === c.id).sort((a, b) => b.updated - a.updated);
+  $('#mn').innerHTML = `<div style="text-align:center">${c.avatar ? `<img src="${esc(c.avatar)}" alt="" style="width:160px;height:160px;border-radius:24px;object-fit:cover">` : avatar(c).replace('class="av"', 'class="av" style="width:120px;height:120px;font-size:48px;margin:auto;background:hsl(' + hue(c.name) + ' 45% 42%)"')}
+    <h2>${esc(c.name)}</h2>${c.creator_notes ? `<p class="hint">${esc(c.creator_notes.slice(0, 300))}</p>` : ''}</div>
+    <div class="row"><button class="btn pri" style="flex:1" data-act="newChat" data-id="${c.id}">Start new chat</button></div>
+    <h3>Chats (${chats.length})</h3><div class="list">${chats.map(x => `<button class="item" data-act="openChat" data-id="${x.id}" data-from="char"><span class="t"><b>${esc(x.title || 'Chat')}</b><small>${x.messages.length} messages · ${ago(x.updated)}</small></span></button>`).join('') || '<p class="hint">No chats with this character yet.</p>'}</div>
+    <h3>More</h3><div class="row"><button class="btn sm" data-act="exportChar" data-id="${c.id}">Export card</button><button class="btn sm dng" data-act="delChar" data-id="${c.id}">Delete character</button></div>`;
+}
+const CHAR_FIELDS = [
+  ['name', 'Name', 'text'], ['description', 'Description', 'Who they are, appearance, background'], ['personality', 'Personality', ''],
+  ['scenario', 'Scenario', 'Where and how the story starts'], ['first_mes', 'First message', 'Their opening line'],
+  ['mes_example', 'Example dialogue', 'Optional. Shows how they talk'], ['system_prompt', 'Character instructions', 'Optional. Extra rules for this character'],
+  ['post_history', 'Reminder after chat history', 'Optional. Sent last, e.g. style reminders'], ['creator_notes', 'Notes', 'Optional. Only shown to you']
+];
+function vCharEdit() {
+  const c = V.draft;
+  head(c.id && charById(c.id) ? 'Edit character' : 'New character', { back: 1, right: `<button class="btn sm pri" data-act="saveChar">Save</button>` });
+  $('#mn').innerHTML = `<div class="row" style="gap:14px"><span id="avp">${avatar(c)}</span><button class="btn sm" data-act="pickImg">Choose picture</button>${c.avatar ? '<button class="btn sm" data-act="rmImg">Remove</button>' : ''}</div>
+    ${CHAR_FIELDS.map(([k, l, ph]) => `<label for="f_${k}">${l}</label>${k === 'name' ? `<input type="text" id="f_${k}" data-f="${k}" value="${esc(c[k])}">` : `<textarea id="f_${k}" data-f="${k}" placeholder="${esc(ph)}">${esc(c[k])}</textarea>`}`).join('')}
+    <label>Alternate greetings</label><p class="hint">Separate each greeting with a line containing only ---. Swipe between them on the first message.</p>
+    <textarea id="f_alts" data-f="alts">${esc((c.alternate_greetings || []).join('\n---\n'))}</textarea>
+    <h3>Linked worldbooks</h3>${S.worldbooks.map(w => `<label class="chk"><input type="checkbox" data-wb="${w.id}" ${c.worldbookIds?.includes(w.id) ? 'checked' : ''}>${esc(w.name)}</label>`).join('') || '<p class="hint">No worldbooks yet. Make one in the Lore tab.</p>'}
+    <p class="hint">Use {{char}} and {{user}} anywhere and they'll be replaced with the names.</p>
+    <div class="row" style="margin-top:16px"><button class="btn pri" style="flex:1" data-act="saveChar">Save</button></div>`;
+}
+function readCharForm() {
+  const c = V.draft;
+  document.querySelectorAll('[data-f]').forEach(el => { c[el.dataset.f] = el.value; });
+  c.alternate_greetings = (c.alts || '').split(/\n-{3,}\n/).map(s => s.trim()).filter(Boolean); delete c.alts;
+  c.worldbookIds = [...document.querySelectorAll('[data-wb]:checked')].map(x => x.dataset.wb);
+  return c;
+}
+function newChar() { return { id: uid(), name: '', avatar: '', description: '', personality: '', scenario: '', first_mes: '', mes_example: '', system_prompt: '', post_history: '', creator_notes: '', alternate_greetings: [], worldbookIds: [], created: now() }; }
+function startChat(c) {
+  const greets = [c.first_mes, ...(c.alternate_greetings || [])].filter(Boolean);
+  const chat = { id: uid(), charId: c.id, title: new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }), messages: greets.length ? [{ id: uid(), role: 'assistant', alts: greets, sel: 0, ts: now() }] : [], created: now() };
+  saveChat(chat); return chat;
+}
+
+/* chat view */
+let busy = null; // AbortController while generating
+function msgHTML(m, chat, i) {
+  const ch = charById(chat.charId), last = i === chat.messages.length - 1, ai = m.role === 'assistant';
+  return `<div class="m ${m.role}" id="m-${m.id}" data-id="${m.id}">${ai ? avatar(ch) : ''}<div class="bub"><div class="tx">${fmt(macro(text(m), ch.name, S.settings.userName || 'You'))}</div>
+    <div class="acts">${ai && m.alts.length > 1 ? `<span class="sw"><button data-act="swipe" data-d="-1" aria-label="Previous version">‹</button>${m.sel + 1}/${m.alts.length}<button data-act="swipe" data-d="1" aria-label="Next version">›</button></span>` : ''}
+    ${ai && last ? '<button data-act="regen">Regenerate</button><button data-act="cont">Continue</button>' : ''}
+    <button data-act="editMsg">Edit</button><button data-act="copyMsg">Copy</button><button data-act="delMsg">Delete</button></div></div></div>`;
+}
+function vChat() {
+  const chat = S.chats.find(c => c.id === V.chatId), ch = chat && charById(chat.charId);
+  if (!ch) return go('chats');
+  head(`${avatar(ch)}<span>${esc(ch.name)}</span>`, { back: 1, right: `<button class="ib" data-act="newChat" data-id="${ch.id}" aria-label="New chat">${ICON.plus}</button>` });
+  const mn = $('#mn'); mn.className = 'chat';
+  mn.innerHTML = `<div id="msgs">${chat.messages.map((m, i) => msgHTML(m, chat, i)).join('') || `<div class="empty">Say hello to ${esc(ch.name)}.</div>`}</div>
+    <form id="comp"><textarea id="inp" rows="1" placeholder="Message ${esc(ch.name)}" enterkeyhint="send"></textarea><button id="send" type="submit" aria-label="Send">${busy ? ICON.stop : ICON.send}</button></form>`;
+  const inp = $('#inp');
+  inp.value = S.drafts[chat.id] || '';
+  const grow = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight, innerHeight * .4) + 'px'; };
+  inp.oninput = () => { grow(); saveDraft(chat.id, inp.value); };
+  inp.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(pointer:fine)').matches) { e.preventDefault(); $('#comp').requestSubmit(); } };
+  $('#comp').onsubmit = e => { e.preventDefault(); if (busy) { busy.abort(); return; } send(chat, inp.value); };
+  grow(); scrollEnd(true);
+}
+const scrollEnd = force => { const m = $('#msgs'); if (m && (force || m.scrollHeight - m.scrollTop - m.clientHeight < 160)) m.scrollTop = m.scrollHeight; };
+const curChat = () => S.chats.find(c => c.id === V.chatId);
+function refreshMsgs() { const chat = curChat(); const box = $('#msgs'); if (!box || !chat) return; box.innerHTML = chat.messages.map((m, i) => msgHTML(m, chat, i)).join(''); }
+async function send(chat, val) {
+  const t = val.trim();
+  if (t) { chat.messages.push({ id: uid(), role: 'user', alts: [t], sel: 0, ts: now() }); $('#inp').value = ''; $('#inp').style.height = 'auto'; saveDraft(chat.id, ''); await saveChat(chat); refreshMsgs(); scrollEnd(true); }
+  else if (!chat.messages.length || chat.messages.at(-1).role !== 'user') return;
+  generate(chat, 'new');
+}
+async function generate(chat, mode) {
+  if (busy) return;
+  const ch = charById(chat.charId); let msg, history;
+  if (mode === 'regen') { msg = chat.messages.at(-1); msg.alts.push(''); msg.sel = msg.alts.length - 1; history = chat.messages.slice(0, -1); }
+  else if (mode === 'cont') { msg = chat.messages.at(-1); history = chat.messages.slice(); }
+  else { msg = { id: uid(), role: 'assistant', alts: [''], sel: 0, ts: now() }; history = chat.messages.slice(); chat.messages.push(msg); }
+  const before = text(msg);
+  busy = new AbortController(); refreshMsgs(); scrollEnd(true);
+  const setBtn = () => { const s = $('#send'); if (s) s.innerHTML = busy ? ICON.stop : ICON.send; };
+  setBtn();
+  const node = () => $(`#m-${msg.id} .bub`);
+  node()?.classList.add('typing');
+  let pend = false;
+  const paint = () => { pend = false; const n = node(); if (n) { n.querySelector('.tx').innerHTML = fmt(macro(text(msg), ch.name, S.settings.userName || 'You')); n.classList.toggle('typing', !!busy); } scrollEnd(); };
+  try {
+    const prompt = buildPrompt(history, ch);
+    await streamChat(prompt, d => { msg.alts[msg.sel] += (mode === 'cont' && msg.alts[msg.sel] === before && before && !/\s$/.test(before) && !/^\s/.test(d) ? ' ' : '') + d; if (!pend) { pend = true; requestAnimationFrame(paint); } }, busy.signal);
+  } catch (e) {
+    if (e.name !== 'AbortError') toast(e.message, 6000);
+  }
+  if (!text(msg).trim()) { // nothing came back
+    if (mode === 'regen') { msg.alts.pop(); msg.sel = msg.alts.length - 1; }
+    else if (mode === 'new') chat.messages = chat.messages.filter(m => m !== msg);
+  }
+  msg.alts[msg.sel] = text(msg).trimEnd();
+  busy = null; await saveChat(chat);
+  if (V.view === 'chat' && V.chatId === chat.id) { refreshMsgs(); setBtn(); scrollEnd(); }
+}
+
+/* lore */
+function vLore() {
+  head('Lore', { right: `<button class="ib" data-act="import" aria-label="Import">${ICON.dl}</button><button class="ib" data-act="newWb" aria-label="New worldbook">${ICON.plus}</button>` });
+  $('#mn').innerHTML = `<p class="hint">Worldbooks hold background facts. An entry is added to the prompt when one of its keywords shows up in recent messages, or always if it's marked "Always on". Link a worldbook to a character, or turn it on for every chat in Settings.</p>
+    <div class="list">${S.worldbooks.map(w => `<button class="item" data-act="openWb" data-id="${w.id}"><span class="t"><b>${esc(w.name)}</b><small>${w.entries.length} entries${S.settings.globalWb.includes(w.id) ? ' · on for every chat' : ''}</small></span></button>`).join('') || '<div class="empty">No worldbooks yet.</div>'}</div>`;
+}
+function vWb() {
+  const w = S.worldbooks.find(x => x.id === V.wbId); if (!w) return go('lore');
+  head('Worldbook', { back: 1, right: `<button class="ib" data-act="addEntry" aria-label="Add entry">${ICON.plus}</button>` });
+  $('#mn').innerHTML = `<label for="wbName">Name</label><input type="text" id="wbName" value="${esc(w.name)}">
+    <label class="chk"><input type="checkbox" id="wbGlobal" ${S.settings.globalWb.includes(w.id) ? 'checked' : ''}>Use in every chat</label>
+    <h3>Entries (${w.entries.length})</h3>
+    ${w.entries.map((e, i) => `<details class="entry" data-i="${i}" ${V.openEntry === e.id ? 'open' : ''}><summary><span>${esc(e.comment || e.keys.join(', ') || 'New entry')}</span>${e.constant ? '<span class="tag">Always on</span>' : ''}${e.enabled ? '' : '<span class="tag">Off</span>'}</summary>
+      <label>Title</label><input type="text" data-e="comment" value="${esc(e.comment)}">
+      <label>Keywords (comma separated)</label><input type="text" data-e="keys" value="${esc(e.keys.join(', '))}">
+      <label>Content</label><textarea data-e="content">${esc(e.content)}</textarea>
+      <label class="chk"><input type="checkbox" data-e="enabled" ${e.enabled ? 'checked' : ''}>Enabled</label>
+      <label class="chk"><input type="checkbox" data-e="constant" ${e.constant ? 'checked' : ''}>Always on (ignore keywords)</label>
+      <button class="btn sm dng" data-act="delEntry" data-i="${i}">Delete entry</button></details>`).join('')}
+    <div class="row" style="margin-top:14px"><button class="btn" data-act="addEntry">Add entry</button><button class="btn sm" data-act="exportWb">Export</button><button class="btn sm dng" data-act="delWb">Delete worldbook</button></div>`;
+  $('#wbName').onchange = e => { w.name = e.target.value.trim() || 'Untitled'; saveWb(w); };
+  $('#wbGlobal').onchange = e => { const g = new Set(S.settings.globalWb); e.target.checked ? g.add(w.id) : g.delete(w.id); S.settings.globalWb = [...g]; saveSettings(); };
+  $('#mn').querySelectorAll('[data-e]').forEach(el => el.addEventListener('change', () => {
+    const e = w.entries[+el.closest('.entry').dataset.i], k = el.dataset.e;
+    e[k] = el.type === 'checkbox' ? el.checked : k === 'keys' ? el.value.split(',').map(s => s.trim()).filter(Boolean) : el.value;
+    saveWb(w);
+  }));
+}
+
+/* settings */
+function vSettings() {
+  const st = S.settings;
+  head('Settings');
+  $('#mn').innerHTML = `<h2>AI connection</h2>
+    <label for="s_apiKey">OpenRouter API key</label><input type="password" id="s_apiKey" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(st.apiKey)}" placeholder="sk-or-...">
+    <p class="hint">Get one at <a href="https://openrouter.ai/keys" style="color:var(--acc)">openrouter.ai/keys</a>. It's stored only on this device and only sent to OpenRouter.</p>
+    <label for="s_model">Model</label><input type="text" id="s_model" list="models" autocapitalize="off" spellcheck="false" value="${esc(st.model)}"><datalist id="models"></datalist>
+    <div class="row" style="margin-top:8px"><button class="btn sm" data-act="loadModels">Browse models</button><button class="btn sm" data-act="testKey">Test connection</button></div>
+    <div id="modelList"></div>
+    <div class="row" style="gap:10px"><div style="flex:1"><label for="s_temperature">Creativity (temperature)</label><input type="number" id="s_temperature" step="0.05" min="0" max="2" value="${st.temperature}"></div>
+    <div style="flex:1"><label for="s_maxTokens">Max reply length (tokens)</label><input type="number" id="s_maxTokens" step="50" min="50" value="${st.maxTokens}"></div></div>
+    <div class="row" style="gap:10px"><div style="flex:1"><label for="s_context">Memory size (tokens)</label><input type="number" id="s_context" step="1000" min="2000" value="${st.context}"></div>
+    <div style="flex:1"><label for="s_scanDepth">Lore scan depth (messages)</label><input type="number" id="s_scanDepth" min="1" max="50" value="${st.scanDepth}"></div></div>
+    <label for="s_repeat">Repetition control: <span id="repeatVal"></span></label><input type="range" id="s_repeat" min="0" max="10" step="1" value="${st.repeat}">
+    <p class="hint">Higher makes characters avoid words and phrases they've already used. If replies turn strange or ungrammatical, lower it.</p>
+    <label class="chk"><input type="checkbox" id="s_thinking" ${st.thinking ? 'checked' : ''}>Let the model think before replying</label>
+    <p class="hint">Off is faster and cheaper. Some models always think. If you turn this on, set Max reply length to 2000 or more.</p>
+    <h2 style="margin-top:28px">You</h2>
+    <label for="s_userName">Your name</label><input type="text" id="s_userName" value="${esc(st.userName)}">
+    <label for="s_persona">About you (persona)</label><textarea id="s_persona" placeholder="Optional. How characters should see you">${esc(st.persona)}</textarea>
+    <h2 style="margin-top:28px">Prompt</h2>
+    <label for="s_mainPrompt">Main instructions</label><textarea id="s_mainPrompt" style="min-height:130px">${esc(st.mainPrompt)}</textarea>
+    <button class="btn sm" data-act="resetPrompt" style="margin-top:8px">Reset to default</button>
+    <h2 style="margin-top:28px">Passcode</h2>
+    <label for="s_lockAfter">Lock when I leave the app</label><select id="s_lockAfter">${[[0, 'Immediately'], [60, 'After 1 minute'], [300, 'After 5 minutes'], [900, 'After 15 minutes']].map(([v, l]) => `<option value="${v}" ${+st.lockAfter === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="lockNow">Lock now</button><button class="btn sm" data-act="changeCode">Change passcode</button></div>
+    <p class="hint">A forgotten passcode can't be recovered. The only way back in is to erase the app and restore a backup.</p>
+    <h2 style="margin-top:28px">Your data</h2>
+    <div class="box"><p style="margin:0 0 6px">${S.characters.length} characters · ${S.chats.length} chats · ${S.worldbooks.length} worldbooks</p>
+    <p class="hint" id="persist"></p>
+    <p class="hint">Last backup: <b>${st.lastBackup ? new Date(st.lastBackup).toLocaleString() : 'never'}</b>. Save a backup to Files or iCloud Drive now and then. It's how you move to a new phone or recover if something is deleted. Backup files are not protected by your passcode, so keep them somewhere private.</p>
+    <div class="row"><button class="btn pri" data-act="backup">Back up everything</button><button class="btn" data-act="import">Restore / import</button></div></div>
+    <p class="hint" style="margin-top:24px">Ember Chat · your data never leaves this device except for messages sent to OpenRouter.</p>`;
+  ['apiKey', 'model', 'temperature', 'maxTokens', 'context', 'scanDepth', 'userName', 'persona', 'mainPrompt'].forEach(k => {
+    $('#s_' + k).addEventListener('change', e => { const v = e.target.value; st[k] = e.target.type === 'number' ? +v : k === 'apiKey' || k === 'model' ? v.trim() : v; saveSettings(); toast('Saved'); });
+  });
+  const showRepeat = () => { const v = +$('#s_repeat').value; $('#repeatVal').textContent = v ? v + (v <= 3 ? ' (light)' : v <= 6 ? ' (medium)' : ' (strong)') : 'off'; };
+  showRepeat(); $('#s_repeat').addEventListener('input', showRepeat);
+  $('#s_repeat').addEventListener('change', e => { st.repeat = +e.target.value; saveSettings(); toast('Saved'); });
+  $('#s_thinking').addEventListener('change', e => { st.thinking = e.target.checked; saveSettings(); toast('Saved'); });
+  $('#s_lockAfter').addEventListener('change', e => { st.lockAfter = +e.target.value; saveSettings(); toast('Saved'); });
+  (async () => { try { const p = await navigator.storage?.persisted?.(); const el = $('#persist'); if (el) el.textContent = p ? 'Storage is set to permanent on this device.' : 'Tip: add this app to your Home Screen so iOS keeps your data permanently.'; } catch {} })();
+}
+
+/* ---------- import / export ---------- */
+function download(name, data, type = 'application/json') {
+  const blob = new Blob([data], { type }), a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+async function shareOrDownload(name, data, type) {
+  const file = new File([data], name, { type });
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name === 'AbortError') return false; } }
+  download(name, data, type); return true;
+}
+const fileName = s => (s || 'export').replace(/[^\w\- ]+/g, '').trim().slice(0, 40) || 'export';
+function cardOf(c) {
+  const wb = S.worldbooks.find(w => w.id === c.worldbookIds?.[0]);
+  return { spec: 'chara_card_v2', spec_version: '2.0', data: { name: c.name, description: c.description, personality: c.personality, scenario: c.scenario, first_mes: c.first_mes, mes_example: c.mes_example, system_prompt: c.system_prompt, post_history_instructions: c.post_history, creator_notes: c.creator_notes, alternate_greetings: c.alternate_greetings || [], tags: [], extensions: {},
+    character_book: wb ? { name: wb.name, entries: wb.entries.map((e, i) => ({ keys: e.keys, content: e.content, enabled: e.enabled, constant: e.constant, comment: e.comment, insertion_order: i, extensions: {} })) } : undefined } };
+}
+// PNG character cards keep JSON in a tEXt/iTXt chunk named "chara" or "ccv3"
+function pngCard(buf) {
+  const b = new Uint8Array(buf), dv = new DataView(buf), td = new TextDecoder('latin1');
+  if (dv.getUint32(0) !== 0x89504e47) return null;
+  let p = 8, found = {};
+  while (p + 8 <= b.length) {
+    const len = dv.getUint32(p), type = td.decode(b.subarray(p + 4, p + 8)), data = b.subarray(p + 8, p + 8 + len);
+    if (type === 'tEXt' || type === 'iTXt') {
+      const z = data.indexOf(0), key = td.decode(data.subarray(0, z));
+      let val = data.subarray(z + 1);
+      if (type === 'iTXt') { let q = 2; let n = 0; for (let k = 0; k < val.length && n < 2; k++) if (val[k] === 0) { n++; q = k + 1; } val = val.subarray(q); }
+      found[key.toLowerCase()] = td.decode(val);
+    }
+    if (type === 'IEND') break;
+    p += 12 + len;
+  }
+  const raw = found.ccv3 || found.chara; if (!raw) return null;
+  const bin = atob(raw.trim()), u = Uint8Array.from(bin, c => c.charCodeAt(0));
+  return JSON.parse(new TextDecoder().decode(u));
+}
+const resizeImg = (src, max = 512) => new Promise(res => {
+  const img = new Image(); img.onload = () => {
+    const s = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+    c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', 0.86));
+  }; img.onerror = () => res(''); img.src = src;
+});
+const readURL = f => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
+function wbFrom(obj, name) {
+  const raw = obj.entries || {}, arr = Array.isArray(raw) ? raw : Object.values(raw);
+  return { id: uid(), name: obj.name || name || 'Imported lore', created: now(), entries: arr.map(e => ({
+    id: uid(), comment: e.comment || e.name || '', keys: (e.keys || e.key || []).map(String).filter(Boolean), content: e.content || '',
+    enabled: e.enabled ?? !(e.disable ?? false), constant: !!e.constant })) };
+}
+async function charFrom(card, avatarURL) {
+  const d = card.data || card;
+  const c = { ...newChar(), name: d.name || d.char_name || 'Unnamed', description: d.description || d.char_persona || '', personality: d.personality || '', scenario: d.scenario || d.world_scenario || '',
+    first_mes: d.first_mes || d.char_greeting || '', mes_example: d.mes_example || d.example_dialogue || '', system_prompt: d.system_prompt || '', post_history: d.post_history_instructions || '',
+    creator_notes: d.creator_notes || '', alternate_greetings: d.alternate_greetings || [], avatar: avatarURL || '' };
+  if (d.character_book?.entries?.length) { const w = wbFrom(d.character_book, c.name + ' lore'); await saveWb(w); c.worldbookIds = [w.id]; }
+  await saveChar(c); return c;
+}
+async function chatFromJsonl(txt) {
+  const lines = txt.split('\n').filter(l => l.trim()).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  if (!lines.length) return null;
+  const meta = lines[0].character_name ? lines.shift() : {};
+  const name = meta.character_name || lines.find(l => !l.is_user)?.name || 'Imported';
+  let c = S.characters.find(x => x.name.toLowerCase() === name.toLowerCase()) || await charFrom({ name });
+  const messages = lines.filter(l => typeof l.mes === 'string' && !l.is_system).map(l => {
+    const alts = Array.isArray(l.swipes) && l.swipes.length ? l.swipes.map(String) : [l.mes];
+    return { id: uid(), role: l.is_user ? 'user' : 'assistant', alts, sel: Math.min(l.swipe_id || 0, alts.length - 1), ts: Date.parse(l.send_date) || now() };
+  });
+  const chat = { id: uid(), charId: c.id, title: 'Imported chat', messages, created: now() };
+  await saveChat(chat); return chat;
+}
+async function restoreBackup(j) {
+  if (!confirm(`Restore this backup?\n\n${j.characters?.length || 0} characters, ${j.chats?.length || 0} chats, ${j.worldbooks?.length || 0} worldbooks.\n\nOK = merge with what's here (items with the same ID are replaced).`)) return false;
+  for (const c of j.characters || []) await saveChar(c);
+  for (const c of j.chats || []) await saveChat(c);
+  for (const w of j.worldbooks || []) await saveWb(w);
+  if (j.settings) { const key = S.settings.apiKey; S.settings = { ...DEF_SETTINGS, ...j.settings, apiKey: key || j.settings.apiKey || '' }; await saveSettings(); }
+  return true;
+}
+async function importFiles(files) {
+  let n = { char: 0, wb: 0, chat: 0, backup: 0 }, bad = [];
+  for (const f of files) {
+    try {
+      if (/\.png$/i.test(f.name) || f.type === 'image/png') {
+        const card = pngCard(await f.arrayBuffer()); if (!card) { bad.push(f.name); continue; }
+        await charFrom(card, await resizeImg(await readURL(f))); n.char++; continue;
+      }
+      const txt = await f.text();
+      if (/\.jsonl$/i.test(f.name)) { if (await chatFromJsonl(txt)) n.chat++; else bad.push(f.name); continue; }
+      const j = JSON.parse(txt);
+      if (j.app === 'ember-chat') { if (await restoreBackup(j)) n.backup++; }
+      else if (j.spec?.startsWith?.('chara_card') || j.first_mes !== undefined || j.char_greeting !== undefined || (j.data && j.data.name)) {
+        const img = j.data?.avatar?.startsWith?.('data:') ? j.data.avatar : j.avatar?.startsWith?.('data:') ? j.avatar : '';
+        await charFrom(j, img ? await resizeImg(img) : ''); n.char++;
+      }
+      else if (j.entries) { await saveWb(wbFrom(j, f.name.replace(/\.json$/i, ''))); n.wb++; }
+      else bad.push(f.name);
+    } catch (e) { bad.push(f.name); console.error(e); }
+  }
+  const got = [n.char && `${n.char} character${n.char > 1 ? 's' : ''}`, n.wb && `${n.wb} worldbook${n.wb > 1 ? 's' : ''}`, n.chat && `${n.chat} chat${n.chat > 1 ? 's' : ''}`, n.backup && 'backup'].filter(Boolean);
+  toast((got.length ? 'Imported ' + got.join(', ') : 'Nothing imported') + (bad.length ? `. Couldn't read: ${bad.join(', ')}` : ''), 5000);
+  render();
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click', async e => {
+  const t = e.target.closest('[data-act],[data-tab]');
+  // tapping a message bubble toggles its action bar
+  if (!t) { const m = e.target.closest('.m'); if (m && !e.target.closest('.edit')) { const was = m.classList.contains('open'); document.querySelectorAll('.m.open').forEach(x => x.classList.remove('open')); if (!was) m.classList.add('open'); } return; }
+  const act = t.dataset.act || 'tab', id = t.dataset.id;
+  const chat = curChat(), mEl = t.closest('.m'), msg = mEl && chat?.messages.find(m => m.id === mEl.dataset.id);
+  switch (act) {
+    case 'tab': V.tab = t.dataset.tab; return go(t.dataset.tab);
+    case 'back': { const b = backTo[V.view]; return go(typeof b === 'function' ? b() : b || V.tab); }
+    case 'openChat': return go('chat', { chatId: id, from: t.dataset.from || 'chats' });
+    case 'openChar': return go('char', { charId: id });
+    case 'newChat': { const c = charById(id); return go('chat', { chatId: startChat(c).id, charId: id, from: 'char' }); }
+    case 'newChar': return go('charEdit', { draft: newChar(), charId: null });
+    case 'editChar': return go('charEdit', { draft: structuredClone(charById(id)), charId: id });
+    case 'pickImg': readCharForm(); return $('#imgIn').click();
+    case 'rmImg': readCharForm(); V.draft.avatar = ''; return render();
+    case 'saveChar': { const c = readCharForm(); if (!c.name.trim()) return toast('Give your character a name'); c.name = c.name.trim(); await saveChar(c); toast('Saved'); return go('char', { charId: c.id }); }
+    case 'delChar': { const c = charById(id); if (!confirm(`Delete ${c.name} and all ${S.chats.filter(x => x.charId === id).length} of their chats? This can't be undone.`)) return;
+      for (const ch of S.chats.filter(x => x.charId === id)) await dbDel('chats', ch.id);
+      S.chats = S.chats.filter(x => x.charId !== id); S.characters = S.characters.filter(x => x.id !== id); await dbDel('characters', id); return go('chars'); }
+    case 'exportChar': { const c = charById(id); return shareOrDownload(fileName(c.name) + '.json', JSON.stringify({ ...cardOf(c), avatar: c.avatar || undefined }, null, 2), 'application/json'); }
+    case 'import': return $('#fileIn').click();
+    case 'swipe': { if (!msg) return; const d = +t.dataset.d; if (d > 0 && msg.sel === msg.alts.length - 1 && chat.messages.at(-1) === msg && msg.role === 'assistant' && chat.messages.length > 1) return generate(chat, 'regen');
+      msg.sel = (msg.sel + d + msg.alts.length) % msg.alts.length; await saveChat(chat); refreshMsgs(); return $(`#m-${msg.id}`)?.classList.add('open'); }
+    case 'regen': return chat.messages.length > 1 || chat.messages.at(-1)?.role === 'user' ? generate(chat, 'regen') : toast('Send a message first');
+    case 'cont': return generate(chat, 'cont');
+    case 'copyMsg': try { await navigator.clipboard.writeText(text(msg)); toast('Copied'); } catch { toast('Copy failed'); } return;
+    case 'delMsg': if (!confirm('Delete this message?')) return; chat.messages = chat.messages.filter(m => m !== msg); await saveChat(chat); return refreshMsgs();
+    case 'editMsg': { const tx = mEl.querySelector('.tx'); mEl.classList.remove('open'); tx.innerHTML = `<div class="edit"><textarea>${esc(text(msg))}</textarea><div class="row"><button class="btn sm pri" data-act="saveEdit">Save</button><button class="btn sm" data-act="cancelEdit">Cancel</button></div></div>`; const ta = tx.querySelector('textarea'); ta.style.height = ta.scrollHeight + 'px'; ta.focus(); return; }
+    case 'saveEdit': msg.alts[msg.sel] = mEl.querySelector('.edit textarea').value; await saveChat(chat); return refreshMsgs();
+    case 'cancelEdit': return refreshMsgs();
+    case 'newWb': { const w = { id: uid(), name: 'New worldbook', entries: [], created: now() }; await saveWb(w); return go('wb', { wbId: w.id }); }
+    case 'openWb': return go('wb', { wbId: id });
+    case 'addEntry': { const w = S.worldbooks.find(x => x.id === V.wbId), e = { id: uid(), comment: '', keys: [], content: '', enabled: true, constant: false }; w.entries.push(e); await saveWb(w); V.openEntry = e.id; return render(); }
+    case 'delEntry': { const w = S.worldbooks.find(x => x.id === V.wbId); if (!confirm('Delete this entry?')) return; w.entries.splice(+t.dataset.i, 1); await saveWb(w); return render(); }
+    case 'delWb': { const w = S.worldbooks.find(x => x.id === V.wbId); if (!confirm(`Delete worldbook "${w.name}"?`)) return; S.worldbooks = S.worldbooks.filter(x => x !== w); await dbDel('worldbooks', w.id); S.settings.globalWb = S.settings.globalWb.filter(x => x !== w.id); saveSettings(); return go('lore'); }
+    case 'exportWb': { const w = S.worldbooks.find(x => x.id === V.wbId); return shareOrDownload(fileName(w.name) + '.json', JSON.stringify({ name: w.name, entries: Object.fromEntries(w.entries.map((e, i) => [i, { uid: i, key: e.keys, content: e.content, comment: e.comment, constant: e.constant, disable: !e.enabled }])) }, null, 2), 'application/json'); }
+    case 'lockNow': return lock();
+    case 'changeCode': return changeCode();
+    case 'resetPrompt': S.settings.mainPrompt = DEF_MAIN; await saveSettings(); return render();
+    case 'backup': {
+      const { apiKey, ...settings } = S.settings;
+      const data = JSON.stringify({ app: 'ember-chat', version: 1, exported: new Date().toISOString(), characters: S.characters, chats: S.chats, worldbooks: S.worldbooks, settings });
+      const d = new Date(), stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      if (await shareOrDownload(`ember-backup-${stamp}.json`, data, 'application/json')) { S.settings.lastBackup = now(); await saveSettings(); render(); }
+      return;
+    }
+    case 'testKey': {
+      if (!S.settings.apiKey) return toast('Paste your key first');
+      try { const r = await fetch('https://openrouter.ai/api/v1/key', { headers: { Authorization: 'Bearer ' + S.settings.apiKey } }); const j = await r.json();
+        if (!r.ok) throw new Error(j.error?.message || r.status);
+        const lim = j.data?.limit_remaining; toast('Key works' + (lim != null ? ` · $${(+lim).toFixed(2)} credit left` : j.data?.usage != null ? ` · $${(+j.data.usage).toFixed(2)} used` : ''), 4000);
+      } catch (err) { toast('Key check failed: ' + err.message, 5000); }
+      return;
+    }
+    case 'loadModels': {
+      t.textContent = 'Loading…';
+      try { const r = await fetch('https://openrouter.ai/api/v1/models'); const j = await r.json();
+        const ms = j.data.sort((a, b) => a.name.localeCompare(b.name));
+        $('#models').innerHTML = ms.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('');
+        const price = m => { const p = +m.pricing?.prompt * 1e6, c = +m.pricing?.completion * 1e6; return p || c ? `$${p.toFixed(2)} / $${c.toFixed(2)} per 1M` : 'free'; };
+        $('#modelList').innerHTML = `<input type="text" id="mSearch" placeholder="Search ${ms.length} models" style="margin-top:10px"><div class="list" id="mRes" style="margin-top:8px;max-height:50vh;overflow:auto"></div>`;
+        const draw = q => { $('#mRes').innerHTML = ms.filter(m => !q || (m.id + m.name).toLowerCase().includes(q)).slice(0, 80).map(m => `<button class="item" data-act="pickModel" data-id="${esc(m.id)}"><span class="t"><b>${esc(m.name)}</b><small>${esc(m.id)} · ${price(m)} · ${Math.round((m.context_length || 0) / 1000)}k memory</small></span></button>`).join(''); };
+        $('#mSearch').oninput = e => draw(e.target.value.toLowerCase()); draw('');
+      } catch (err) { toast('Could not load models: ' + err.message); }
+      t.textContent = 'Browse models'; return;
+    }
+    case 'pickModel': S.settings.model = id; await saveSettings(); $('#s_model').value = id; $('#modelList').innerHTML = ''; return toast('Model set: ' + id);
+  }
+});
+$('#fileIn').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) importFiles(f); });
+$('#imgIn').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; V.draft.avatar = await resizeImg(await readURL(f)); render(); });
+
+/* ---------- passcode ---------- */
+const LOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="3"/><path d="M8 11V7a4 4 0 0 1 8 0v4M12 15v2"/></svg>';
+let asking = false, lockedNow = false;
+const relocking = () => lockedNow;
+const showLock = on => { asking = on; $('#lock').classList.toggle('hide', !on); if (!on) $('#lock').innerHTML = ''; document.body.classList.toggle('locked', on); $('#app').inert = on; };
+// Shows one passcode prompt. Resolves to the digits typed, or to 'cancel' / 'forgot'
+const ask = (title, hint, { err = '', btn = 'Continue', cancel, forgot } = {}) => new Promise(res => {
+  document.activeElement?.blur(); showLock(true);
+  $('#lock').innerHTML = `<form autocomplete="off">${LOCK_ICON}<h2>${title}</h2><p class="hint">${hint}</p>
+    <input type="password" id="code" inputmode="numeric" autocomplete="off" aria-label="${title}"><p class="err" role="alert">${esc(err)}</p>
+    <button class="btn pri" type="submit">${btn}</button>${cancel ? '<button class="btn" type="button" data-r="cancel">Cancel</button>' : ''}${forgot ? '<button class="btn" type="button" data-r="forgot">Forgot passcode?</button>' : ''}</form>`;
+  const form = $('#lock form');
+  form.onsubmit = e => { e.preventDefault(); const v = $('#code').value; if (!v) return; form.querySelector('[type=submit]').disabled = true; form.querySelector('.err').textContent = 'Checking…'; res(v); };
+  form.querySelectorAll('[data-r]').forEach(b => b.onclick = () => res(b.dataset.r));
+  $('#code').focus();
+});
+async function askNew(cancel) {
+  let err = '';
+  for (;;) {
+    const a = await ask(cancel ? 'New passcode' : 'Create a passcode', "Use at least 6 digits. It can't be recovered if you forget it.", { err, cancel });
+    if (a === 'cancel') return null;
+    if (!/^\d{6,}$/.test(a)) { err = 'Use 6 or more digits, numbers only.'; continue; }
+    const b = await ask('Enter it again', 'To make sure there are no typos.', { btn: 'Set passcode', cancel });
+    if (b === 'cancel') return null;
+    if (a === b) return a;
+    err = "Those didn't match. Try again.";
+  }
+}
+const fails = () => { try { return JSON.parse(localStorage.getItem('lock-fails')) || { n: 0, until: 0 }; } catch { return { n: 0, until: 0 }; } };
+const setFails = f => { try { f ? localStorage.setItem('lock-fails', JSON.stringify(f)) : localStorage.removeItem('lock-fails'); } catch {} };
+// Asks until the right passcode is given; returns the raw data key (null if cancelled)
+async function askCurrent(title, opts = {}) {
+  const rec = await getLock(); let err = '';
+  for (;;) {
+    const code = await ask(title, 'Enter your passcode.', { err, btn: 'Unlock', ...opts });
+    if (code === 'cancel') return null;
+    if (code === 'forgot') { await eraseAll(); err = ''; continue; }
+    const f = fails(), wait = Math.ceil((f.until - now()) / 1000);
+    if (wait > 0) { err = `Too many tries. Wait ${wait} seconds.`; continue; }
+    const raw = await unwrapKey(rec, code);
+    if (raw) { setFails(null); return raw; }
+    const n = f.n + 1; setFails({ n, until: n >= 5 ? now() + Math.min(30 * 2 ** (n - 5), 900) * 1000 : 0 });
+    err = 'Wrong passcode.';
+  }
+}
+async function eraseAll() {
+  if (!confirm("Your passcode can't be recovered. Erase ALL characters, chats and settings in this app and start over?")) return;
+  if (!confirm('Last check: this permanently deletes everything that is not in a backup file. Erase it?')) return;
+  const d = await db();
+  await new Promise((res, rej) => { const t = d.transaction(STORES, 'readwrite'); for (const s of STORES) t.objectStore(s).clear(); t.oncomplete = res; t.onerror = () => rej(t.error); });
+  setFails(null); location.reload(); await new Promise(() => {});
+}
+async function openVault() {
+  if (await getLock()) dataKey = await importKey(await askCurrent('Ember Chat is locked', { forgot: true }));
+  else {
+    const raw = rnd(32), rec = await wrapKey(raw, await askNew());
+    await tx('kv', 'readwrite', st => st.add(rec)); // add, not put: never replaces an existing lock
+    dataKey = await importKey(raw);
+  }
+}
+async function lock() {
+  if (asking) { if (dataKey) location.reload(); return; } // left part-way through changing the passcode
+  lockedNow = true; await askCurrent('Ember Chat is locked', { forgot: true }); lockedNow = false; showLock(false);
+}
+async function changeCode() {
+  const raw = await askCurrent('Change passcode', { cancel: true, btn: 'Continue' });
+  const code = raw && await askNew(true);
+  if (code) { const rec = await wrapKey(raw, code); await tx('kv', 'readwrite', st => st.put(rec)); toast('Passcode changed'); }
+  showLock(false);
+}
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = now(); document.body.classList.add('cover'); return; }
+  if (dataKey && !relocking() && hiddenAt && now() - hiddenAt >= S.settings.lockAfter * 1000) lock();
+  document.body.classList.remove('cover');
+});
+
+/* ---------- start ---------- */
+(async () => {
+  try { await openVault(); }
+  catch (e) { $('#lock').innerHTML = '<p>Could not open your saved data. Close the app and try again.</p>'; console.error(e); return; }
+  await load(); showLock(false);
+  if (!S.settings.apiKey && !S.characters.length) { V.tab = 'settings'; V.view = 'settings'; }
+  render();
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
+}
+</script>
+</body>
+</html>
