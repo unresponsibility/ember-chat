@@ -175,13 +175,15 @@ const getLock = () => tx('kv', 'readonly', st => st.get('lock'));
 // Writes run one at a time so an older save can never land after a newer one
 const enqueue = fn => { const p = queue.then(fn); queue = p.catch(e => toast('Could not save: ' + e.message, 6000)); return p; };
 const dbPut = (s, v) => {
+  if (s !== 'kv' || v.k === 'settings') markDirty();
   const json = JSON.stringify(v), idKey = s === 'kv' ? 'k' : 'id', id = v[idKey];
   return enqueue(async () => {
     const iv = rnd(12), ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, dataKey, new TextEncoder().encode(json));
     await tx(s, 'readwrite', st => st.put({ [idKey]: id, iv, ct }));
   });
 };
-const dbDel = (s, id) => enqueue(() => tx(s, 'readwrite', st => st.delete(id)));
+const dbDel = (s, id) => { if (s !== 'kv') markDirty(); return dbRemove(s, id); };
+const dbRemove = (s, id) => enqueue(() => tx(s, 'readwrite', st => st.delete(id)));
 async function dbAll(s) {
   const out = []; let bad = 0;
   for (const r of await tx(s, 'readonly', st => st.getAll())) {
@@ -189,6 +191,7 @@ async function dbAll(s) {
     if (!r.ct) { out.push(r); await dbPut(s, r); continue; } // saved before passcodes existed: encrypt it now
     try { out.push(JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: r.iv }, dataKey, r.ct)))); } catch { bad++; }
   }
+  readErrors += bad;
   if (bad) toast(bad + ' saved item(s) could not be read', 6000);
   return out;
 }
@@ -209,9 +212,10 @@ async function load() {
     const [c, ch, w, kv] = await Promise.all(STORES.map(dbAll));
     S.characters = c; S.chats = ch; S.worldbooks = w;
     const st = kv.find(x => x.k === 'settings'); if (st) S.settings = { ...DEF_SETTINGS, ...st.v };
+    C = kv.find(x => x.k === 'cloud')?.v || null;
     S.drafts = kv.find(x => x.k === 'drafts')?.v || {};
     try { for (const k of Object.keys(localStorage)) if (k.startsWith('draft-')) { saveDraft(k.slice(6), localStorage.getItem(k)); localStorage.removeItem(k); } } catch {}
-  } catch (e) { toast('Storage unavailable: ' + e.message, 6000); }
+  } catch (e) { readErrors++; toast('Storage unavailable: ' + e.message, 6000); }
   try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch {}
 }
 
@@ -314,18 +318,19 @@ function render() {
   const mn = $('#mn'); mn.className = ''; mn.onscroll = null;
   $('#nv').classList.toggle('hide', !tabs[V.view]);
   document.querySelectorAll('#nv button').forEach(b => b.classList.toggle('on', b.dataset.tab === V.tab));
-  ({ chats: vChats, chars: vChars, char: vChar, charEdit: vCharEdit, chat: vChat, lore: vLore, wb: vWb, settings: vSettings })[V.view]();
+  ({ chats: vChats, chars: vChars, char: vChar, charEdit: vCharEdit, chat: vChat, lore: vLore, wb: vWb, settings: vSettings, cloud: vCloud })[V.view]();
 }
-const backTo = { char: 'chars', charEdit: () => V.charId && charById(V.charId) ? 'char' : 'chars', chat: () => V.from || 'chats', wb: 'lore' };
+const backTo = { char: 'chars', charEdit: () => V.charId && charById(V.charId) ? 'char' : 'chars', chat: () => V.from || 'chats', wb: 'lore', cloud: 'settings' };
 
 /* ---------- views ---------- */
 function vChats() {
   head('Chats', { right: `<button class="ib" data-act="tab" data-tab="chars" aria-label="New chat">${ICON.plus}</button>` });
+  const warn = C?.err ? `<button class="item" style="margin-bottom:10px;border-color:var(--danger)" data-act="tab" data-tab="settings"><span class="t"><b>Backup needs attention</b><small>Tap to open Settings</small></span></button>` : '';
   const list = [...S.chats].filter(c => charById(c.charId)).sort((a, b) => b.updated - a.updated);
-  $('#mn').innerHTML = list.length ? `<div class="list">${list.map(c => {
+  $('#mn').innerHTML = warn + (list.length ? `<div class="list">${list.map(c => {
     const ch = charById(c.charId), last = c.messages.at(-1);
     return `<button class="item" data-act="openChat" data-id="${c.id}">${avatar(ch)}<span class="t"><b>${esc(ch.name)}</b><small>${esc(last ? text(last).slice(0, 90) : 'New chat')}</small></span><small>${ago(c.updated)}</small></button>`;
-  }).join('')}</div>` : `<div class="empty">${ICON.spark}<h2>No chats yet</h2><p>Pick a character to start talking, or import one you exported from your computer.</p><div class="row" style="justify-content:center"><button class="btn pri" data-act="tab" data-tab="chars">Choose a character</button></div>${S.settings.apiKey ? '' : '<p class="hint">First, add your OpenRouter key in Settings.</p><button class="btn" data-act="tab" data-tab="settings">Open Settings</button>'}</div>`;
+  }).join('')}</div>` : `<div class="empty">${ICON.spark}<h2>No chats yet</h2><p>Pick a character to start talking, or import one you exported from your computer.</p><div class="row" style="justify-content:center"><button class="btn pri" data-act="tab" data-tab="chars">Choose a character</button></div>${S.settings.apiKey ? '' : '<p class="hint">First, add your OpenRouter key in Settings.</p><button class="btn" data-act="tab" data-tab="settings">Open Settings</button>'}</div>`);
 }
 function vChars() {
   head('Characters', { right: `<button class="ib" data-act="import" aria-label="Import">${ICON.dl}</button><button class="ib" data-act="newChar" aria-label="New character">${ICON.plus}</button>` });
@@ -493,15 +498,18 @@ function vSettings() {
     <label for="s_lockAfter">Lock when I leave the app</label><select id="s_lockAfter">${[[0, 'Immediately'], [60, 'After 1 minute'], [300, 'After 5 minutes'], [900, 'After 15 minutes']].map(([v, l]) => `<option value="${v}" ${+st.lockAfter === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <div class="row" style="margin-top:10px"><button class="btn sm" data-act="lockNow">Lock now</button><button class="btn sm" data-act="changeCode">Change passcode</button></div>
     <p class="hint">A forgotten passcode can't be recovered. The only way back in is to erase the app and restore a backup.</p>
+    <h2 style="margin-top:28px">Automatic backup</h2>
+    ${cloudSettings()}
     <h2 style="margin-top:28px">Your data</h2>
     <div class="box"><p style="margin:0 0 6px">${S.characters.length} characters · ${S.chats.length} chats · ${S.worldbooks.length} worldbooks</p>
     <p class="hint" id="persist"></p>
-    <p class="hint">Last backup: <b>${st.lastBackup ? new Date(st.lastBackup).toLocaleString() : 'never'}</b>. Save a backup to Files or iCloud Drive now and then. It's how you move to a new phone or recover if something is deleted. Backup files are not protected by your passcode, so keep them somewhere private.</p>
-    <div class="row"><button class="btn pri" data-act="backup">Back up everything</button><button class="btn" data-act="import">Restore / import</button></div></div>
-    <p class="hint" style="margin-top:24px">Ember Chat · your data never leaves this device except for messages sent to OpenRouter.</p>`;
+    <p class="hint">Last backup file: <b>${st.lastBackup ? new Date(st.lastBackup).toLocaleString() : 'never'}</b>. Save a backup to Files or iCloud Drive now and then. It's how you move to a new phone or recover if something is deleted. Backup files are not protected by your passcode, so keep them somewhere private.</p>
+    <div class="row"><button class="btn pri" data-act="backup">Save a backup file</button><button class="btn" data-act="import">Restore / import</button></div></div>
+    <p class="hint" style="margin-top:24px">Ember Chat · your chats stay on this device, except messages sent to OpenRouter and, if you turn it on, your encrypted backup.</p>`;
   ['apiKey', 'model', 'temperature', 'maxTokens', 'context', 'scanDepth', 'userName', 'persona', 'mainPrompt'].forEach(k => {
     $('#s_' + k).addEventListener('change', e => { const v = e.target.value; st[k] = e.target.type === 'number' ? +v : k === 'apiKey' || k === 'model' ? v.trim() : v; saveSettings(); toast('Saved'); });
   });
+  paintCloud();
   const showRepeat = () => { const v = +$('#s_repeat').value; $('#repeatVal').textContent = v ? v + (v <= 3 ? ' (light)' : v <= 6 ? ' (medium)' : ' (strong)') : 'off'; };
   showRepeat(); $('#s_repeat').addEventListener('input', showRepeat);
   $('#s_repeat').addEventListener('change', e => { st.repeat = +e.target.value; saveSettings(); toast('Saved'); });
@@ -622,6 +630,7 @@ document.addEventListener('click', async e => {
   if (!t) { const m = e.target.closest('.m'); if (m && !e.target.closest('.edit')) { const was = m.classList.contains('open'); document.querySelectorAll('.m.open').forEach(x => x.classList.remove('open')); if (!was) m.classList.add('open'); } return; }
   const act = t.dataset.act || 'tab', id = t.dataset.id;
   const chat = curChat(), mEl = t.closest('.m'), msg = mEl && chat?.messages.find(m => m.id === mEl.dataset.id);
+  if (act.startsWith('cloud')) return cloudAct(act, t);
   switch (act) {
     case 'tab': V.tab = t.dataset.tab; return go(t.dataset.tab);
     case 'back': { const b = backTo[V.view]; return go(typeof b === 'function' ? b() : b || V.tab); }
@@ -689,6 +698,264 @@ document.addEventListener('click', async e => {
 $('#fileIn').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) importFiles(f); });
 $('#imgIn').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; V.draft.avatar = await resizeImg(await readURL(f)); render(); });
 
+/* ---------- automatic encrypted backup ----------
+   Each item is encrypted on this device and stored as its own file in a private GitHub repository.
+   index.json lists the files and is encrypted too. Every save replaces the last commit, so the
+   repository doesn't grow, and a copy from each weekday is kept on branches daily-0 to daily-6. */
+const WORDS = 'acorn actor alarm album amber anchor ankle apple apron arrow atlas attic autumn badge bagel bakery bamboo banjo barrel basket beach beacon beaver bench berry biscuit blanket blossom bonfire bottle bracket branch bread breeze brick bridge bronze brush bubble bucket butter button cabin cactus camel camera candle canoe canvas canyon carpet carrot castle cellar cereal chalk cherry chimney cinema circle citrus clover cobalt coconut comet compass copper coral cotton cradle crayon cricket crystal curtain daisy dancer desert diamond dinner dolphin donkey dragon drawer drum eagle earth elbow emerald engine fabric falcon feather fence ferry fiddle flame flute forest fossil fox galaxy garden garlic ginger giraffe glacier glove goblet granite grape guitar hammer harbor harvest hazel helmet hockey honey horizon hotel iceberg igloo island ivory jacket jaguar jelly jigsaw jungle kettle kitten koala ladder lagoon lantern laptop lemon leopard lettuce library lilac lizard lobster magnet mango maple marble meadow melon mirror mitten monkey muffin museum napkin nectar needle noodle nutmeg oasis ocean olive onion orange orchid otter oven oyster paddle palace panda paper parrot pasta peanut pebble pelican pencil penguin pepper piano pickle pigeon pillow pirate planet plum pocket pony potato pretzel prism puddle pumpkin puzzle quartz quilt rabbit radish rainbow raven ribbon river robin rocket ruby saddle salmon sandal satin scarf school shadow shell silver sketch sofa spider spoon stable statue summer sunset tablet teapot temple thunder ticket tiger timber toast tomato tower tractor trumpet tulip tunnel turtle valley vanilla velvet village violin volcano waffle wagon walnut walrus whale willow window winter wizard yogurt zebra zipper'.split(' ');
+const REPO = 'ember-backup', API = 'https://api.github.com';
+const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Ember+backup&description=Lets+Ember+save+encrypted+backups&expires_in=none&contents=write';
+const REPO_URL = 'https://github.com/new?name=' + REPO + '&visibility=private';
+let C = null;             // connection: token, repo, words, salt, key, commit, files, lastOk, err
+let cloudKey = null, cloudBusy = false, cloudDirty = false, cloudT = 0, cloudLast = 0, readErrors = 0;
+const uploaded = new Map(); // finished uploads, so an interrupted backup doesn't start over
+const enc = s => new TextEncoder().encode(s), decd = b => new TextDecoder().decode(b);
+const b64 = u8 => { let s = ''; u8 = new Uint8Array(u8); for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); };
+const unb64 = s => Uint8Array.from(atob(s.replace(/\s/g, '')), c => c.charCodeAt(0));
+const hex = u8 => [...new Uint8Array(u8)].map(b => b.toString(16).padStart(2, '0')).join('');
+const digest = async s => hex(await crypto.subtle.digest('SHA-256', enc(s)));
+const newWords = () => [...rnd(8)].map(b => WORDS[b]).join(' ');
+const cleanWords = s => s.toLowerCase().split(/[^a-z]+/).filter(Boolean).join(' ');
+const saveCloud = () => C ? dbPut('kv', { k: 'cloud', v: C }) : dbDel('kv', 'cloud');
+const wordsKey = (words, salt, iter) => codeKey(words, salt, iter);
+// The item's own name is bound into the encryption, so stored files can't be swapped around
+async function sealFor(name, json, key = cloudKey) {
+  const iv = rnd(12), ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc(name) }, key, enc(json)));
+  const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12); return out;
+}
+const openFor = async (name, u8, key = cloudKey) => decd(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u8.subarray(0, 12), additionalData: enc(name) }, key, u8.subarray(12)));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function gh(path, method = 'GET', body, token = C?.token) {
+  for (let tries = 0; ; tries++) {
+    let r;
+    try {
+      r = await fetch(API + path, { method, cache: 'no-store', signal: AbortSignal.timeout(60000), body: body && JSON.stringify(body),
+        headers: { Authorization: 'Bearer ' + token, 'X-GitHub-Api-Version': '2022-11-28', ...(body ? { 'Content-Type': 'application/json' } : {}) } });
+    } catch { throw Object.assign(new Error("Couldn't reach GitHub. Ember will try again."), { net: true }); }
+    if (r.ok) return r.status === 204 ? null : r.json();
+    let m = ''; try { m = (await r.json()).message || ''; } catch {}
+    if ((r.status === 429 || /rate limit/i.test(m)) && tries < 2) { await sleep(Math.min(+r.headers.get('Retry-After') || 60, 120) * 1000); continue; }
+    const msg = r.status === 401 ? 'GitHub rejected the access key. It may be mistyped, expired or deleted. If backup was already on, turn it off and set it up again with a new key.'
+      : r.status === 403 ? "Your GitHub access key isn't allowed to save here. It needs Contents: Read and write on " + REPO + '.'
+      : r.status >= 500 ? 'GitHub is having problems. Ember will try again.' : 'GitHub error ' + r.status + (m ? ': ' + m : '');
+    throw Object.assign(new Error(msg), { status: r.status, net: r.status >= 500 || r.status === 429 });
+  }
+}
+const rp = p => '/repos/' + C.repo + p;
+const readBlob = async sha => unb64((await gh(rp('/git/blobs/' + sha))).content);
+
+// Everything worth backing up, as [name, json]. The OpenRouter key is left out.
+function cloudItems() {
+  const { apiKey, ...settings } = S.settings, out = [['settings', JSON.stringify(settings)]];
+  for (const s of ['characters', 'chats', 'worldbooks']) for (const x of S[s]) out.push([s + '/' + x.id, JSON.stringify(x)]);
+  return out;
+}
+function markDirty() {
+  if (!C) return;
+  cloudDirty = true;
+  if (!cloudT) cloudT = setTimeout(syncCloud, Math.max(15000, 120000 - (now() - cloudLast)));
+}
+function cloudStatus() {
+  if (!C) return '';
+  if (cloudBusy) return 'Backing up…';
+  if (C.err) return 'Not backing up. ' + C.err;
+  if (!C.lastOk) return 'Waiting for the first backup.';
+  return (cloudDirty ? 'New changes will be backed up shortly. ' : 'Everything is backed up. ') + 'Last backup: ' + new Date(C.lastOk).toLocaleString() + '.';
+}
+const paintCloud = () => { const e = $('#cloudStatus'); if (e) { e.textContent = cloudStatus(); e.style.color = C?.err ? 'var(--danger)' : ''; } };
+
+async function syncCloud() {
+  clearTimeout(cloudT); cloudT = 0;
+  if (!C || cloudBusy) return false;
+  cloudBusy = true; cloudDirty = false; cloudLast = now(); paintCloud();
+  const me = C;
+  try {
+    if (readErrors) throw new Error("Some items on this phone couldn't be read, so the online copy was left alone.");
+    const head = (await gh(rp('/git/ref/heads/main'))).object.sha;
+    if (C.pending && head === C.pending.commit) { C.commit = head; C.files = C.pending.files; } // last save did finish
+    C.pending = null;
+    if (C.commit && head !== C.commit) throw Object.assign(new Error('The online copy was changed by another device. Tap Combine copies.'), { conflict: true });
+    const files = {}, items = cloudItems(); let changed = false;
+    if (items.length === 1 && Object.keys(C.files).length > 1) throw new Error('This phone has no characters or chats, so the online copy was left alone. Tap Combine copies to get them back.');
+    for (const [name, json] of items) {
+      const h = await digest(json), old = C.files[name];
+      if (old?.h === h) { files[name] = old; continue; }
+      changed = true;
+      let up = uploaded.get(name + h);
+      if (!up) {
+        const r = await gh(rp('/git/blobs'), 'POST', { content: b64(await sealFor(name, json)), encoding: 'base64' });
+        up = { n: hex(rnd(12)), s: r.sha, h }; uploaded.set(name + h, up);
+        if (uploaded.size > 40) await sleep(800); // stay under GitHub's limit on big first backups
+      }
+      files[name] = up;
+    }
+    if (changed || Object.keys(files).length !== Object.keys(C.files).length || !C.commit) {
+      const index = JSON.stringify({ app: REPO, v: 1, salt: C.salt, iter: C.iter, data: b64(await sealFor('index', JSON.stringify({ files, saved: now() }))) });
+      const tree = await gh(rp('/git/trees'), 'POST', { tree: [
+        { path: 'index.json', mode: '100644', type: 'blob', content: index },
+        { path: 'README.md', mode: '100644', type: 'blob', content: 'Encrypted backup made by Ember Chat. Do not edit or delete these files.\n' },
+        ...Object.values(files).map(f => ({ path: 'data/' + f.n, mode: '100644', type: 'blob', sha: f.s }))] });
+      const commit = await gh(rp('/git/commits'), 'POST', { message: 'Backup', tree: tree.sha, parents: [] });
+      const day = new Date().toDateString();
+      if (C.commit && C.day !== day) { // keep yesterday's copy before replacing it
+        const b = 'heads/daily-' + new Date(C.lastOk || now()).getDay();
+        try { await gh(rp('/git/refs/' + b), 'PATCH', { sha: C.commit, force: true }); }
+        catch (e) { if (e.status !== 422 && e.status !== 404) throw e; await gh(rp('/git/refs'), 'POST', { ref: 'refs/' + b, sha: C.commit }); }
+      }
+      C.day = day; C.pending = { commit: commit.sha, files }; await saveCloud();
+      await gh(rp('/git/refs/heads/main'), 'PATCH', { sha: commit.sha, force: true });
+      C.commit = commit.sha; C.files = files; C.pending = null;
+    }
+    uploaded.clear(); C.lastOk = now(); C.err = ''; C.conflict = false;
+    return true;
+  } catch (e) {
+    console.error(e); cloudDirty = true;
+    if (C) { C.conflict = !!e.conflict; if (!e.net || now() - (C.lastOk || 0) > 86400000) C.err = e.message; }
+    return false;
+  } finally {
+    cloudBusy = false;
+    if (C === me && C) await saveCloud().catch(() => {});
+    if (C && cloudDirty && !C.conflict && !cloudT) cloudT = setTimeout(syncCloud, 120000);
+    if (C && V.view === 'settings' && $('#cloudMerge')) $('#cloudMerge').classList.toggle('hide', !C.conflict && !/Combine/.test(C.err || ''));
+    paintCloud();
+  }
+}
+
+// Reads the list of files in a saved copy; throws if the recovery password is wrong
+async function readCopy(commit, words) {
+  const tree = await gh(rp('/git/trees/' + (await gh(rp('/git/commits/' + commit))).tree.sha));
+  const at = tree.tree.find(f => f.path === 'index.json'); if (!at) return null;
+  const idx = JSON.parse(decd(await readBlob(at.sha)));
+  const key = words === undefined ? cloudKey : await wordsKey(words, unb64(idx.salt), idx.iter);
+  let body; try { body = JSON.parse(await openFor('index', unb64(idx.data), key)); } catch { throw new Error("That recovery password doesn't match this backup. Check for typos."); }
+  return { files: body.files, saved: body.saved, salt: idx.salt, iter: idx.iter, key };
+}
+// Adds whatever this phone is missing and takes the newer version of everything else
+async function mergeCopy(copy, progress = () => {}) {
+  const names = Object.keys(copy.files), local = new Map(cloudItems()); let got = 0, n = 0;
+  for (const name of names) {
+    progress(++n, names.length);
+    const f = copy.files[name]; if (local.has(name) && await digest(local.get(name)) === f.h) continue;
+    if (name === 'settings' && !copy.fresh) continue;
+    const json = await openFor(name, await readBlob(f.s), copy.key); if (await digest(json) !== f.h) throw new Error('A saved file is damaged.');
+    const x = JSON.parse(json);
+    if (name === 'settings') { S.settings = { ...S.settings, ...x, apiKey: S.settings.apiKey }; await saveSettings(); continue; }
+    const store = name.split('/')[0], i = S[store].findIndex(y => y.id === x.id);
+    if (i >= 0 && (S[store][i].updated || 0) >= (x.updated || 0)) continue;
+    i < 0 ? S[store].push(x) : S[store][i] = x; await dbPut(store, x); got++;
+  }
+  return got;
+}
+async function combineCopies() {
+  if (cloudBusy) return toast('A backup is running. Try again in a moment.');
+  cloudBusy = true; paintCloud(); let ok = false;
+  try {
+    const head = (await gh(rp('/git/ref/heads/main'))).object.sha, copy = await readCopy(head);
+    if (!copy) throw new Error('No backup was found online.');
+    const n = await mergeCopy(copy); C.commit = head; C.files = copy.files; C.pending = null; C.err = ''; C.conflict = false; ok = true; toast(n + ' item(s) brought over');
+  } catch (e) { toast(e.message, 6000); } finally { cloudBusy = false; }
+  if (ok) { await syncCloud(); if (V.view === 'settings') render(); }
+}
+async function startCloud() {
+  if (!C) return;
+  try { cloudKey = await importKey(unb64(C.key)); } catch { C.err = 'Disconnect, then connect again.'; return; }
+  cloudT = setTimeout(syncCloud, 3000);
+}
+async function connectCloud(words, isNew, copy) {
+  const d = V.cloud, salt = isNew ? b64(rnd(16)) : copy.salt, iter = isNew ? ITER : copy.iter;
+  const raw = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: unb64(salt), iterations: iter }, await crypto.subtle.importKey('raw', enc(words), 'PBKDF2', false, ['deriveBits']), 256);
+  C = { token: d.token, repo: d.repo, words, salt, iter, key: b64(raw), commit: isNew ? d.head : d.head, files: isNew ? {} : copy.files, lastOk: 0, err: '', day: '' };
+  if (isNew) C.commit = '';
+  cloudKey = await importKey(raw); uploaded.clear(); await saveCloud();
+}
+
+/* backup screens */
+function vCloud() {
+  const d = V.cloud ||= { step: 'key' };
+  head('Automatic backup', { back: 1 });
+  const link = (u, t) => `<a class="btn" style="width:100%" href="${u}" target="_blank" rel="noopener">${t}</a>`;
+  const err = `<p id="cErr" role="alert" style="color:var(--danger);font-weight:600;min-height:1.5em">${esc(d.err || '')}</p>`;
+  $('#mn').innerHTML = d.step === 'key' ? `<p>Ember scrambles your chats on this phone, then saves them to a private space on your GitHub account.</p>
+    <h3>1. Make the private space</h3><p class="hint">Skip this if you already have a repository named ${REPO}. Otherwise choose <b>Private</b>, turn on <b>Add README</b>, then tap <b>Create repository</b>.</p>${link(REPO_URL, 'Create it on GitHub')}
+    <h3>2. Make an access key</h3><p class="hint">Under Repository access choose <b>Only select repositories</b>, then pick <b>${REPO}</b>. Tap <b>Generate token</b> and copy it.</p>${link(TOKEN_URL, 'Create the key on GitHub')}
+    <h3>3. Paste the key here</h3><input type="password" id="cToken" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_..." aria-label="GitHub access key">${err}
+    <button class="btn pri" style="width:100%" data-act="cloudKey">Connect</button>`
+  : d.step === 'words' ? `<h2>Your recovery password</h2><p>Write these 8 words down in order, or save them in a password manager. You'll need them to get your chats back on a new phone. <b>Nobody can recover them for you.</b></p>
+    <div class="box" style="font-size:20px;font-weight:700;line-height:1.9;display:grid;grid-template-columns:1fr 1fr">${d.words.split(' ').map((w, i) => `<span><small style="color:var(--mute);font-weight:500">${i + 1}.</small> ${w}</span>`).join('')}</div>
+    <button class="btn sm" data-act="cloudCopy">Copy</button><button class="btn pri" style="width:100%;margin-top:16px" data-act="cloudSaved">I've saved them</button>`
+  : d.step === 'check' ? `<h2>Quick check</h2><p>Type word <b>${d.ask[0] + 1}</b> and word <b>${d.ask[1] + 1}</b> from the list you saved.</p>
+    <label for="cA">Word ${d.ask[0] + 1}</label><input type="text" id="cA" autocomplete="off" autocapitalize="off" spellcheck="false"><label for="cB">Word ${d.ask[1] + 1}</label><input type="text" id="cB" autocomplete="off" autocapitalize="off" spellcheck="false">${err}
+    <button class="btn pri" style="width:100%" data-act="cloudStart">Turn on backup</button><button class="btn" style="width:100%;margin-top:8px" data-act="cloudWords">Show the words again</button>`
+  : `<h2>Backup found</h2><p>Enter your 8-word recovery password to bring your chats to this phone.</p><input type="text" id="cWords" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Recovery password">${err}
+    <button class="btn pri" style="width:100%" data-act="cloudRestore">Restore my chats</button>`;
+}
+async function cloudAct(act, t) {
+  const d = V.cloud, fail = m => { const e = $('#cErr'); if (e) e.textContent = m; t.disabled = false; }, say = m => { const e = $('#cErr'); if (e) e.textContent = m; };
+  switch (act) {
+    case 'cloudSetup': V.cloud = { step: 'key' }; return go('cloud');
+    case 'cloudKey': {
+      const token = $('#cToken').value.trim(); if (!token) return fail('Paste your access key first.');
+      t.disabled = true; say('Checking…');
+      try {
+        const login = (await gh('/user', 'GET', null, token)).login; let repo;
+        try { repo = await gh(`/repos/${login}/${REPO}`, 'GET', null, token); } catch (e) { if (e.status === 404) throw new Error(`That key can't see a repository named ${REPO}. Check steps 1 and 2.`); throw e; }
+        if (!repo.private) throw new Error(`${REPO} is public. Make it private on GitHub first.`);
+        d.token = token; d.repo = repo.full_name; C = { token, repo: d.repo }; let has = false;
+        try {
+          try { d.head = (await gh(rp('/git/ref/heads/main'))).object.sha; } catch (e) { if (e.status === 404 || e.status === 409) throw new Error(`${REPO} is empty. On GitHub, add a README file to it, then try again.`); throw e; }
+          const tr = await gh(rp('/git/trees/' + (await gh(rp('/git/commits/' + d.head))).tree.sha)); has = tr.tree.some(f => f.path === 'index.json');
+          if (!has) await gh(rp('/git/blobs'), 'POST', { content: 'Ember', encoding: 'utf-8' }); // proves the key can write
+        } finally { C = null; }
+        if (!has) d.words = newWords();
+        d.step = has ? 'restore' : 'words'; d.err = ''; if (V.view === 'cloud') render();
+      } catch (e) { fail(e.message); }
+      return;
+    }
+    case 'cloudCopy': try { await navigator.clipboard.writeText(d.words); toast('Copied. Paste it into your password manager.'); } catch { toast('Copy failed'); } return;
+    case 'cloudSaved': { const a = rnd(1)[0] % 4, b = 4 + rnd(1)[0] % 4; d.ask = [a, b]; d.step = 'check'; return render(); }
+    case 'cloudWords': d.step = 'words'; return render();
+    case 'cloudStart': {
+      const w = d.words.split(' '); if (cleanWords($('#cA').value) !== w[d.ask[0]] || cleanWords($('#cB').value) !== w[d.ask[1]]) return fail("Those words don't match. Check your list.");
+      t.disabled = true; say('Turning on…'); await connectCloud(d.words, true); V.cloud = null; go('settings'); toast('Backup is on'); await syncCloud(); if (V.view === 'settings') render(); return;
+    }
+    case 'cloudRestore': {
+      const words = cleanWords($('#cWords').value); if (!words) return fail('Enter your recovery password.');
+      t.disabled = true; say('Checking…');
+      C = { token: d.token, repo: d.repo };
+      try {
+        const copy = await readCopy(d.head, words); copy.fresh = !S.characters.length && !S.chats.length;
+        C = null; // nothing is sent until everything has been brought over
+        C = { token: d.token, repo: d.repo, loading: true };
+        cloudBusy = true;
+        const n = await mergeCopy(copy, (i, all) => say(`Restoring ${i} of ${all}…`));
+        cloudBusy = false; await connectCloud(words, false, copy); C.lastOk = copy.saved; await saveCloud();
+        V.cloud = null; go('settings'); toast(n + ' item(s) restored. Backup is on.', 5000); await syncCloud(); if (V.view === 'settings') render();
+      } catch (e) { cloudBusy = false; clearTimeout(cloudT); cloudT = 0; C = null; fail(e.message); }
+      return;
+    }
+    case 'cloudNow': if (cloudBusy) return; t.disabled = true; { const ok = await syncCloud(); t.disabled = false; return toast(ok ? 'Backed up' : C?.err || "Couldn't back up. Ember will try again.", 5000); }
+    case 'cloudShow': { const raw = await askCurrent('Show recovery password', { cancel: true, btn: 'Show' }); showLock(false); if (raw) { const b = $('#cloudWords'); b.textContent = C.words; b.classList.remove('hide'); } return; }
+    case 'cloudMerge': return combineCopies();
+    case 'cloudOlder': {
+      const box = $('#cloudOld'); box.textContent = 'Loading…';
+      try {
+        const refs = await gh(rp('/git/matching-refs/heads/daily-')), list = [];
+        for (const r of refs) list.push({ sha: r.object.sha, at: (await gh(rp('/git/commits/' + r.object.sha))).author.date });
+        list.sort((a, b) => b.at.localeCompare(a.at));
+        box.innerHTML = list.length ? '<p class="hint">This brings back anything missing from this phone. Newer versions of chats stay as they are.</p><div class="list">' + list.map(x => `<button class="item" data-act="cloudUseOld" data-id="${esc(x.sha)}"><span class="t"><b>${esc(new Date(x.at).toLocaleString())}</b></span></button>`).join('') + '</div>' : '<p class="hint">No older copies yet. Ember keeps one for each day you use it, for up to a week.</p>';
+      } catch (e) { box.textContent = e.message; }
+      return;
+    }
+    case 'cloudUseOld': { $('#cloudOld').textContent = 'Restoring…'; try { const n = await mergeCopy({ ...await readCopy(t.dataset.id) , key: cloudKey }); toast(n ? n + ' item(s) brought back' : 'Nothing was missing'); } catch (e) { toast(e.message, 5000); } return render(); }
+    case 'cloudOff': if (!confirm('Turn off automatic backup on this phone? The copy already online stays there, and you still need your recovery password to open it.')) return; clearTimeout(cloudT); cloudT = 0; C = null; cloudKey = null; await saveCloud(); return render();
+  }
+}
+const cloudSettings = () => C ? `<div class="box"><p id="cloudStatus" role="status" style="margin:0 0 10px"></p>
+    <div class="row"><button class="btn pri sm" data-act="cloudNow">Back up now</button><button class="btn sm ${C.conflict || /Combine/.test(C.err || '') ? '' : 'hide'}" id="cloudMerge" data-act="cloudMerge">Combine copies</button><button class="btn sm" data-act="cloudShow">Show recovery password</button><button class="btn sm" data-act="cloudOlder">Older copies</button><button class="btn sm dng" data-act="cloudOff">Turn off</button></div>
+    <p id="cloudWords" class="hide" style="font-weight:700;font-size:18px;margin:12px 0 0"></p><div id="cloudOld" style="margin-top:8px"></div></div>`
+  : `<div class="box"><p style="margin:0 0 10px">Off. If you lose this phone or delete Ember, your chats are gone unless you saved a backup file.</p><button class="btn pri" data-act="cloudSetup">Set up automatic backup</button></div>`;
+
 /* ---------- passcode ---------- */
 const LOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="3"/><path d="M8 11V7a4 4 0 0 1 8 0v4M12 15v2"/></svg>';
 let asking = false, lockedNow = false;
@@ -736,7 +1003,7 @@ async function askCurrent(title, opts = {}) {
 }
 async function eraseAll() {
   if (!confirm("Your passcode can't be recovered. Erase ALL characters, chats and settings in this app and start over?")) return;
-  if (!confirm('Last check: this permanently deletes everything that is not in a backup file. Erase it?')) return;
+  if (!confirm('Last check: this permanently deletes everything that is not backed up. Erase it?')) return;
   const d = await db();
   await new Promise((res, rej) => { const t = d.transaction(STORES, 'readwrite'); for (const s of STORES) t.objectStore(s).clear(); t.oncomplete = res; t.onerror = () => rej(t.error); });
   setFails(null); location.reload(); await new Promise(() => {});
@@ -761,7 +1028,8 @@ async function changeCode() {
 }
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { hiddenAt = now(); document.body.classList.add('cover'); return; }
+  if (document.hidden) { if (C && cloudDirty && now() - cloudLast > 10000) syncCloud(); hiddenAt = now(); document.body.classList.add('cover'); return; }
+  if (C && cloudDirty && !cloudBusy && !C.conflict) { clearTimeout(cloudT); cloudT = setTimeout(syncCloud, 3000); }
   if (dataKey && !relocking() && hiddenAt && now() - hiddenAt >= S.settings.lockAfter * 1000) lock();
   document.body.classList.remove('cover');
 });
@@ -770,7 +1038,7 @@ document.addEventListener('visibilitychange', () => {
 (async () => {
   try { await openVault(); }
   catch (e) { $('#lock').innerHTML = '<p>Could not open your saved data. Close the app and try again.</p>'; console.error(e); return; }
-  await load(); showLock(false);
+  await load(); showLock(false); startCloud();
   if (!S.settings.apiKey && !S.characters.length) { V.tab = 'settings'; V.view = 'settings'; }
   render();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
